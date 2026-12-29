@@ -292,6 +292,65 @@ test('applies binary operators, short-circuiting and, or and orElse', async () =
   assert.deepEqual(await output(compiled), { stdout: '14;2;true;false;true;false;true;false;false;fallback;held;true;false;true;', stderr: '' });
 });
 
+/** `cant::IO#readline`, as a compiled program records it, and a call to it, for loops that end when the input does. */
+const READLINE: CompiledAction = {
+  ...WRITE,
+  parameters: [{ name: 'stream', type: { kind: 'stream', direction: 'input' }, optional: true, default: { type: 'builtIn', name: 'stdin', position: at(1) } }],
+  returns: { kind: 'base', name: 'TEXT' },
+  optional: true,
+  defaultOrder: [0],
+};
+const readline: CompiledExpression = { type: 'call', action: 'cant::IO#readline', arguments: [{ type: 'omitted' }], position: at(1) };
+const say = (message: CompiledExpression): CompiledStatement => ({ type: 'expression', expression: write(message), position: at(1) });
+const isLine = (word: string): CompiledExpression => ({ type: 'binary', operator: '==', left: { type: 'local', slot: 0, position: at(1) }, right: text(word), position: at(1) });
+const always: CompiledExpression = { type: 'value', value: { kind: 'boolean', value: true }, position: at(1) };
+
+test('runs a while loop until its condition is false, which it checks before each pass', async () => {
+  const main = body([], 0, [
+    {
+      type: 'while',
+      test: { type: 'binary', operator: '==', left: readline, right: text('again'), position: at(1) },
+      body: [say(text('pass '))],
+      position: at(1),
+    },
+    say(text('done')),
+  ]);
+  const compiled = program({ 'main.cant#Main': main, 'cant::IO#readline': READLINE }, [{}]);
+  assert.deepEqual(await output(compiled, Readable.from([Buffer.from('again\nagain\nstop\nagain\n')])), { stdout: 'pass pass done', stderr: '' });
+  assert.deepEqual(await output(compiled, Readable.from([Buffer.from('stop\n')])), { stdout: 'done', stderr: '' });
+});
+
+test('break, continue and return in nested while loops', async () => {
+  // The inner loop reads lines: `skip` continues it, `next` breaks out of it, and `quit` returns from the action.
+  const when = (word: string, then: CompiledStatement[]): CompiledStatement => ({ type: 'if', test: isLine(word), then, position: at(1) });
+  const main = body([], 1, [
+    {
+      type: 'while',
+      test: always,
+      body: [
+        say(text('[')),
+        {
+          type: 'while',
+          test: always,
+          body: [
+            { type: 'let', slot: 0, value: readline, position: at(1) },
+            when('skip', [{ type: 'continue', position: at(1) }]),
+            when('next', [{ type: 'break', position: at(1) }]),
+            when('quit', [{ type: 'return', position: at(1) }]),
+            say({ type: 'local', slot: 0, position: at(1) }),
+          ],
+          position: at(1),
+        },
+        say(text(']')),
+      ],
+      position: at(1),
+    },
+    say(text('unreachable')),
+  ]);
+  const compiled = program({ 'main.cant#Main': main, 'cant::IO#readline': READLINE }, [{}]);
+  assert.deepEqual(await output(compiled, Readable.from([Buffer.from('a\nskip\nb\nnext\nc\nquit\nd\n')])), { stdout: '[ab][c', stderr: '' });
+});
+
 test("reads an object's fields, and an error's data", async () => {
   const bytes: CompiledExpression = { type: 'local', slot: 0, position: at(1) };
   const compiled = readOrOops();

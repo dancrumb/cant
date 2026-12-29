@@ -23,7 +23,7 @@ import { STANDARD_ACTIONS } from './stdlib/index.ts';
  * code. For now it runs a program's `Start` triggers (docs/adr/0025-trigger-sources.md), and
  * covers enough of the language for them to call actions, with arguments, defaults, locals,
  * strings with interpolations, top-level constants, collections, objects and their fields, `if`,
- * `instanceOf`, the operators and the standard library. Anything else panics, saying the interpreter can't run it yet.
+ * `while`, `break`, `continue`, `instanceOf`, the operators and the standard library. Anything else panics, saying the interpreter can't run it yet.
  */
 
 /** The process's standard streams, which `@stdin`, `@stdout` and `@stderr` stand for (docs/adr/0040-standard-streams.md). */
@@ -79,6 +79,13 @@ type RuntimeValue =
   | { kind: 'raised'; error: string; data?: RuntimeValue };
 
 const NOTHING: RuntimeValue = { kind: 'nothing' };
+
+/**
+ * How a statement ends the statements around it, rather than letting the next one run: a `return`
+ * ends the action, with its value, and `break` and `continue` act on the innermost loop
+ * (docs/adr/0007-actions.md).
+ */
+type Exit = { kind: 'return'; value: RuntimeValue } | { kind: 'break' } | { kind: 'continue' };
 
 /** The name of an error, from its symbol ID, such as `StreamError` from `cant::IO#StreamError`. */
 const nameOf = (symbol: string): string => symbol.slice(symbol.indexOf('#') + 1);
@@ -164,9 +171,12 @@ class Interpreter {
 
     const { implementation } = action;
     switch (implementation.kind) {
-      case 'body':
+      case 'body': {
         frame.length = Math.max(frame.length, implementation.locals);
-        return (await this.block(implementation.body, frame)) ?? NOTHING;
+        // The compiler reports a `break` or `continue` outside a loop, so only a `return` gets here.
+        const exit = await this.block(implementation.body, frame);
+        return exit?.kind === 'return' ? exit.value : NOTHING;
+      }
       case 'standard':
         return this.callStandard(symbol, action, frame, position);
       case 'native':
@@ -201,19 +211,19 @@ class Interpreter {
     return action.returns.kind === 'void' ? NOTHING : this.fromNative(result, position, action.returns);
   }
 
-  /** Run statements in order, and give the value a `return` among them gives, if one runs. */
-  private async block(statements: CompiledStatement[], frame: (RuntimeValue | undefined)[]): Promise<RuntimeValue | undefined> {
+  /** Run statements in order, until one of them exits, and give that exit, if there is one. */
+  private async block(statements: CompiledStatement[], frame: (RuntimeValue | undefined)[]): Promise<Exit | undefined> {
     for (const statement of statements) {
-      const returned = await this.statement(statement, frame);
-      if (returned !== undefined) {
-        return returned;
+      const exit = await this.statement(statement, frame);
+      if (exit !== undefined) {
+        return exit;
       }
     }
     return undefined;
   }
 
-  /** Run a statement, and give the value it returns, if it is a `return`. */
-  private async statement(statement: CompiledStatement, frame: (RuntimeValue | undefined)[]): Promise<RuntimeValue | undefined> {
+  /** Run a statement, and give how it exits the statements around it, if it does. */
+  private async statement(statement: CompiledStatement, frame: (RuntimeValue | undefined)[]): Promise<Exit | undefined> {
     switch (statement.type) {
       case 'expression':
         // A result that isn't used is ignored, even one that holds an error (docs/adr/0023-error-handling.md).
@@ -223,11 +233,29 @@ class Interpreter {
         frame[statement.slot] = await this.evaluate(statement.value, frame);
         return undefined;
       case 'return':
-        return statement.value === undefined || statement.value.type === 'nothing' ? NOTHING : this.evaluate(statement.value, frame);
+        return {
+          kind: 'return',
+          value: statement.value === undefined || statement.value.type === 'nothing' ? NOTHING : await this.evaluate(statement.value, frame),
+        };
+      case 'break':
+      case 'continue':
+        return { kind: statement.type };
       case 'if': {
         const branch = this.truth(await this.evaluate(statement.test, frame), statement.test.position) ? statement.then : statement.else;
         return branch === undefined ? undefined : this.block(branch, frame);
       }
+      case 'while':
+        while (this.truth(await this.evaluate(statement.test, frame), statement.test.position)) {
+          const exit = await this.block(statement.body, frame);
+          if (exit?.kind === 'break') {
+            break;
+          }
+          // A `return` ends the loop and the action around it. A `continue` only ended this pass.
+          if (exit?.kind === 'return') {
+            return exit;
+          }
+        }
+        return undefined;
       default:
         throw new Panic(`The interpreter can't run ${statement.type} statements yet.`, statement.position);
     }
@@ -395,7 +423,7 @@ class Interpreter {
     }
   }
 
-  /** A `BOOLEAN`'s value, for `and`, `or` and `if`. */
+  /** A `BOOLEAN`'s value, for `and`, `or`, `if` and `while`. */
   private truth(value: RuntimeValue, position: SourcePosition): boolean {
     if (value.kind !== 'boolean') {
       throw new Panic(`This needs a BOOLEAN, not a ${value.kind}.`, position);
