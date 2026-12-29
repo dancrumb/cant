@@ -3,6 +3,7 @@ import { PassThrough, Readable } from 'node:stream';
 import { test } from 'node:test';
 import { COMPILED_FORMAT, type CompiledAction, type CompiledExpression, type CompiledProgram, type CompiledStatement, type CompiledTrigger, type SourcePosition } from '@dancrumb/cant-shared';
 import { Panic, run } from './run.ts';
+import { STANDARD_ACTIONS, type StandardAction } from './stdlib/index.ts';
 
 const at = (line: number): SourcePosition => ({ module: 'main.cant', start: { line, column: 1 }, end: { line, column: 2 } });
 const text = (value: string, line = 1): CompiledExpression => ({ type: 'value', value: { kind: 'text', value }, position: at(line) });
@@ -351,6 +352,59 @@ test('break, continue and return in nested while loops', async () => {
   assert.deepEqual(await output(compiled, Readable.from([Buffer.from('a\nskip\nb\nnext\nc\nquit\nd\n')])), { stdout: '[ab][c', stderr: '' });
 });
 
+test('runs a for loop over an array or a set, with break, continue and return', async () => {
+  const item: CompiledExpression = { type: 'local', slot: 0, position: at(1) };
+  const list = (type: 'array' | 'set', ...words: string[]): CompiledExpression => ({ type, element: { kind: 'base', name: 'TEXT' }, elements: words.map((word) => text(word)), position: at(1) });
+  const when = (word: string, then: CompiledStatement[]): CompiledStatement => ({ type: 'if', test: isLine(word), then, position: at(1) });
+  const each = (iterable: CompiledExpression, ...statements: CompiledStatement[]): CompiledStatement => ({ type: 'for', slot: 0, iterable, body: statements, position: at(1) });
+  const main = body([], 2, [
+    each(list('array', 'a', 'b', 'a'), say(item)),
+    say(text(';')),
+    each(list('set', 'a', 'b', 'a'), say(item)),
+    say(text(';')),
+    each(list('array'), say(text('never'))),
+    each(list('array', 'a', 'skip', 'b', 'stop', 'c'), when('skip', [{ type: 'continue', position: at(1) }]), when('stop', [{ type: 'break', position: at(1) }]), say(item)),
+    say(text(';')),
+    // The inner loop's break only ends the inner loop, and its return ends the action.
+    each(
+      list('array', 'x', 'y', 'z'),
+      {
+        type: 'for',
+        slot: 1,
+        iterable: list('array', '1', '2'),
+        body: [say(item), say({ type: 'local', slot: 1, position: at(1) }), when('x', [{ type: 'break', position: at(1) }]), when('y', [{ type: 'return', position: at(1) }])],
+        position: at(1),
+      },
+      say(text('|')),
+    ),
+    say(text('unreachable')),
+  ]);
+  assert.deepEqual(await output(program({ 'main.cant#Main': main }, [{}])), { stdout: 'aba;ab;ab;x1|y1', stderr: '' });
+});
+
+test('skips the empty slots of an array in a for loop', async (t) => {
+  // A hole in an array from native code is an empty slot, which an array literal can't have.
+  const actions = STANDARD_ACTIONS as Map<string, StandardAction>;
+  actions.set('cant::Test#sparse', () => {
+    const sparse: number[] = [];
+    sparse[1] = 1;
+    sparse[3] = 3;
+    return sparse;
+  });
+  t.after(() => actions.delete('cant::Test#sparse'));
+  const main = body([], 1, [
+    {
+      type: 'for',
+      slot: 0,
+      iterable: { type: 'call', action: 'cant::Test#sparse', arguments: [], position: at(1) },
+      body: [say({ type: 'template', parts: [{ type: 'local', slot: 0, position: at(1) }, ';'], position: at(1) })],
+      position: at(1),
+    },
+  ]);
+  const sparse: CompiledAction = { ...READ, parameters: [], raises: [], defaultOrder: [] };
+  assert.deepEqual(await output(program({ 'main.cant#Main': main, 'cant::Test#sparse': sparse }, [{}])), { stdout: '1;3;', stderr: '' });
+});
+
 test("reads an object's fields, and an error's data", async () => {
   const bytes: CompiledExpression = { type: 'local', slot: 0, position: at(1) };
   const compiled = readOrOops();
@@ -387,10 +441,10 @@ test('skips test cases, and runs Start triggers in order', async () => {
 });
 
 test("panics, at the statement's position, for what it can't run yet", async () => {
-  const loop = body([], 1, [{ type: 'for', slot: 0, iterable: text('x'), body: [], position: at(7) }]);
-  await assert.rejects(output(program({ 'main.cant#Main': loop }, [{}])), (caught: unknown) => {
+  const asserts = body([], 0, [{ type: 'assert', test: always, position: at(7) }]);
+  await assert.rejects(output(program({ 'main.cant#Main': asserts }, [{}])), (caught: unknown) => {
     assert.ok(caught instanceof Panic);
-    assert.equal(caught.message, "The interpreter can't run for statements yet.");
+    assert.equal(caught.message, "The interpreter can't run assert statements yet.");
     assert.equal(caught.position?.start.line, 7);
     return true;
   });

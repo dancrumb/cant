@@ -28,11 +28,11 @@ test('runs a compiled program from cant build', () => {
 
 test('reports a panic with its source, and exits with 1', () => {
   const directory = mkdtempSync(join(tmpdir(), 'cant-cli-'));
-  const entry = join(directory, 'loop.cant');
-  writeFileSync(entry, ['action Count(): VOID', '    body', '        for n in [1, 2]', '            return', 'trigger Count on Start', ''].join('\n'));
+  const entry = join(directory, 'assert.cant');
+  writeFileSync(entry, ['action Count(): VOID', '    body', '        assert 1 == 1', 'trigger Count on Start', ''].join('\n'));
   const { status, stderr } = cant('run', entry);
   assert.equal(status, 1);
-  assert.equal(stderr, ["loop.cant:3:9: panic: The interpreter can't run for statements yet.", '  |', '3 |         for n in [1, 2]', '  |         ^^^^^^^^^^^^^^^', ''].join('\n'));
+  assert.equal(stderr, ["assert.cant:3:9: panic: The interpreter can't run assert statements yet.", '  |', '3 |         assert 1 == 1', '  |         ^^^^^^^^^^^^^', ''].join('\n'));
 });
 
 test("prints the package's version", () => {

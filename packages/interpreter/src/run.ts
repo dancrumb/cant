@@ -23,7 +23,7 @@ import { STANDARD_ACTIONS } from './stdlib/index.ts';
  * code. For now it runs a program's `Start` triggers (docs/adr/0025-trigger-sources.md), and
  * covers enough of the language for them to call actions, with arguments, defaults, locals,
  * strings with interpolations, top-level constants, collections, objects and their fields, `if`,
- * `while`, `break`, `continue`, `instanceOf`, the operators and the standard library. Anything else panics, saying the interpreter can't run it yet.
+ * `for`, `while`, `break`, `continue`, `instanceOf`, the operators and the standard library. Anything else panics, saying the interpreter can't run it yet.
  */
 
 /** The process's standard streams, which `@stdin`, `@stdout` and `@stderr` stand for (docs/adr/0040-standard-streams.md). */
@@ -243,6 +243,27 @@ class Interpreter {
       case 'if': {
         const branch = this.truth(await this.evaluate(statement.test, frame), statement.test.position) ? statement.then : statement.else;
         return branch === undefined ? undefined : this.block(branch, frame);
+      }
+      case 'for': {
+        const iterable = await this.evaluate(statement.iterable, frame);
+        if (iterable.kind !== 'array' && iterable.kind !== 'set') {
+          throw new Panic(`A for loop needs an array or a set, not a ${iterable.kind}.`, statement.iterable.position);
+        }
+        for (const element of iterable.elements) {
+          // An empty slot has no element, so it has no pass (docs/adr/0021-collections.md#looping).
+          if (element === undefined) {
+            continue;
+          }
+          frame[statement.slot] = element;
+          const exit = await this.block(statement.body, frame);
+          if (exit?.kind === 'break') {
+            break;
+          }
+          if (exit?.kind === 'return') {
+            return exit;
+          }
+        }
+        return undefined;
       }
       case 'while':
         while (this.truth(await this.evaluate(statement.test, frame), statement.test.position)) {
