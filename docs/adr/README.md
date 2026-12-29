@@ -56,3 +56,4 @@ Once the major version is released, records are immutable. If a decision changes
 | [0044](0044-console.md) | The `cant::Console` module | Accepted |
 | [0045](0045-conversion.md) | The `cant::Conversion` module | Accepted |
 | [0046](0046-text.md) | The `cant::Text` module | Accepted |
+| [0047](0047-math.md) | The `cant::Math` module | Accepted |
