@@ -15,14 +15,15 @@ import {
   type SourcePosition,
   type Value,
 } from '@dancrumb/cant-shared';
+import { Random } from './random.ts';
 import { STANDARD_ACTIONS } from './stdlib/index.ts';
 
 /**
  * The interpreter (docs/adr/0039-compiled-programs.md): it runs a compiled program by walking its
  * code. For now it runs a program's `Start` triggers (docs/adr/0025-trigger-sources.md), and
  * covers enough of the language for them to call actions, with arguments, defaults, locals,
- * strings with interpolations, collections, objects and their fields, `if`, `instanceOf`, the
- * operators and the standard library. Anything else panics, saying the interpreter can't run it yet.
+ * strings with interpolations, top-level constants, collections, objects and their fields, `if`,
+ * `instanceOf`, the operators and the standard library. Anything else panics, saying the interpreter can't run it yet.
  */
 
 /** The process's standard streams, which `@stdin`, `@stdout` and `@stderr` stand for (docs/adr/0040-standard-streams.md). */
@@ -39,6 +40,11 @@ export interface RunOptions {
   sourceMap?: SourceMap;
   /** The streams to give the program, which are the process's own unless given. */
   streams?: Streams;
+  /**
+   * The seed for the program's random numbers, so they are the same every run, as a test case's
+   * `seed` makes them (docs/adr/0047-math.md). Without one, they are different each run.
+   */
+  seed?: number;
 }
 
 /**
@@ -100,7 +106,11 @@ export async function run(program: CompiledProgram, options: RunOptions): Promis
   if (unsupported !== undefined) {
     throw new Panic(`The interpreter can't run ${unsupported.source} triggers yet, only Start triggers.`, unsupported.position);
   }
-  const interpreter = new Interpreter(program, options.streams ?? { stdin: process.stdin, stdout: process.stdout, stderr: process.stderr });
+  const interpreter = new Interpreter(
+    program,
+    options.streams ?? { stdin: process.stdin, stdout: process.stdout, stderr: process.stderr },
+    new Random(options.seed),
+  );
   for (const trigger of triggers) {
     await interpreter.trigger(trigger);
   }
@@ -109,11 +119,13 @@ export async function run(program: CompiledProgram, options: RunOptions): Promis
 class Interpreter {
   private readonly program: CompiledProgram;
   private readonly streams: Streams;
+  private readonly random: Random;
   private readonly signal = new AbortController().signal;
 
-  constructor(program: CompiledProgram, streams: Streams) {
+  constructor(program: CompiledProgram, streams: Streams, random: Random) {
     this.program = program;
     this.streams = streams;
+    this.random = random;
   }
 
   /** Run a trigger's action, with its arguments. An error the action gives stops the program. */
@@ -177,7 +189,7 @@ class Interpreter {
     });
     let result: unknown;
     try {
-      result = await implementation(args, { signal: this.signal, streams: this.streams });
+      result = await implementation(args, { signal: this.signal, streams: this.streams, random: this.random });
     } catch (caught) {
       // A declared error is the call's result; anything else is a bug in the native code.
       if (CantError.is(caught)) {
@@ -229,6 +241,14 @@ class Interpreter {
     switch (expression.type) {
       case 'value':
         return expression.value;
+      case 'constant': {
+        // The compiler works out every top-level constant (docs/adr/0034-top-level-constants.md).
+        const value = this.program.constants[expression.symbol];
+        if (value === undefined) {
+          throw new Panic(`${nameOf(expression.symbol)} has no value in this compiled program.`, expression.position);
+        }
+        return value;
+      }
       case 'local': {
         const value = frame[expression.slot];
         if (value === undefined) {

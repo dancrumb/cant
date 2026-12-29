@@ -1,8 +1,10 @@
+import type { Random } from '../random.ts';
 import type { Streams } from '../run.ts';
 import * as Collections from './Collections.ts';
 import * as Console from './Console.ts';
 import * as Conversion from './Conversion.ts';
 import * as IO from './IO.ts';
+import * as Math from './Math.ts';
 import * as Text from './Text.ts';
 import * as Time from './Time.ts';
 
@@ -11,9 +13,16 @@ import * as Time from './Time.ts';
  * takes its arguments, by parameter name, and its context, and returns the action's value, or a
  * `Promise` of it. It raises one of the action's errors by throwing a `CantError`. A standard
  * library action's context also holds the streams the interpreter gives the program, which
- * `cant::Console` writes to.
+ * `cant::Console` writes to, and the random number generator of the run, which `cant::Math` draws
+ * from (docs/adr/0047-math.md).
  */
-export type StandardAction = (args: Record<string, unknown>, context: { signal: AbortSignal; streams: Streams }) => unknown;
+export type StandardAction = (args: Record<string, unknown>, context: StandardContext) => unknown;
+
+export interface StandardContext {
+  signal: AbortSignal;
+  streams: Streams;
+  random: Random;
+}
 
 /**
  * The implementation of every standard library action, by the symbol a compiled program names it
@@ -21,7 +30,7 @@ export type StandardAction = (args: Record<string, unknown>, context: { signal: 
  * actions: the interpreter raises its errors itself.
  */
 export const STANDARD_ACTIONS: ReadonlyMap<string, StandardAction> = new Map(
-  Object.entries({ Collections, Console, Conversion, IO, Text, Time }).flatMap(([module, actions]) =>
+  Object.entries({ Collections, Console, Conversion, IO, Math, Text, Time }).flatMap(([module, actions]) =>
     Object.entries(actions).map(([name, action]): [string, StandardAction] => [`cant::${module}#${name}`, action]),
   ),
 );

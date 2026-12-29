@@ -68,7 +68,7 @@ const WHERE: Record<string, string> = {
 };
 
 /** The parameters of the `TestCase` source (docs/adr/0037-test-case-trigger-source.md, 0026). */
-const TEST_CASE_PARAMETERS = new Set(['name', 'subject', 'now']);
+const TEST_CASE_PARAMETERS = new Set(['name', 'subject', 'now', 'seed']);
 
 /** A block's names, and the blocks around it. */
 class Scope {
@@ -200,7 +200,7 @@ this.expression(field.defaultValue, scope);
         this.report(
           error(
             'unknown-parameter',
-            `The TestCase source has no parameter called ${parameter.name.value}. Its parameters are name, subject and now.`,
+            `The TestCase source has no parameter called ${parameter.name.value}. Its parameters are name, subject, now and seed.`,
             parameter.name.position,
           ),
         );

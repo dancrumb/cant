@@ -625,7 +625,7 @@ class TypeChecker {
     this.trigger = undefined;
   }
 
-  /** `name: TEXT`, `now: DATE_TIME` and a `subject` object matched against its entity's model (docs/adr/0037-test-case-trigger-source.md, 0026). */
+  /** `name: TEXT`, `now: DATE_TIME`, `seed: NUMBER` and a `subject` object matched against its entity's model (docs/adr/0037-test-case-trigger-source.md, 0026, 0047). */
   private checkTestCaseParameters(parameters: NamedValue[]): void {
     for (const parameter of parameters) {
       switch (parameter.name.value) {
@@ -638,6 +638,15 @@ class TypeChecker {
             DATE_TIME,
             NO_FACTS,
             "A test case's now",
+            false,
+          );
+          break;
+        case "seed":
+          this.expectValue(
+            parameter.value,
+            NUMBER,
+            NO_FACTS,
+            "A test case's seed",
             false,
           );
           break;

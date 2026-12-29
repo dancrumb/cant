@@ -2,11 +2,12 @@ import assert from 'node:assert/strict';
 import { PassThrough } from 'node:stream';
 import { test } from 'node:test';
 import { STANDARD_ACTIONS } from './index.ts';
+import { Random } from '../random.ts';
 
 const call = (name: string, args: Record<string, unknown>): unknown => {
   const action = STANDARD_ACTIONS.get(`cant::Text#${name}`);
   assert.ok(action, `cant::Text#${name} is implemented`);
-  return action(args, { signal: new AbortController().signal, streams: { stdin: new PassThrough(), stdout: new PassThrough(), stderr: new PassThrough() } });
+  return action(args, { signal: new AbortController().signal, random: new Random(0), streams: { stdin: new PassThrough(), stdout: new PassThrough(), stderr: new PassThrough() } });
 };
 
 test('counts characters as code points', () => {

@@ -344,6 +344,7 @@ test('checks defaults, constants, trigger arguments, auth and assertions', () =>
       '    parameters',
       '        name := 42',
       '        now := "today"',
+      '        seed := "lucky"',
       '    arguments',
       '        name := base',
       '    assertions',
@@ -358,9 +359,10 @@ test('checks defaults, constants, trigger arguments, auth and assertions', () =>
       'type-mismatch 11:17',
       'type-mismatch 14:17',
       'type-mismatch 15:16',
+      'type-mismatch 16:17',
       // Greet returns VOID, so @result isn't a BOOLEAN.
-      'type-mismatch 19:9',
-      'type-mismatch 20:15',
+      'type-mismatch 20:9',
+      'type-mismatch 21:15',
     ],
   );
 });

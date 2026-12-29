@@ -3,11 +3,12 @@ import { PassThrough } from 'node:stream';
 import { test } from 'node:test';
 import { CantError } from '@dancrumb/cant-native';
 import { STANDARD_ACTIONS } from './index.ts';
+import { Random } from '../random.ts';
 
 const call = (name: string, args: Record<string, unknown>): unknown => {
   const action = STANDARD_ACTIONS.get(`cant::Conversion#${name}`);
   assert.ok(action, `cant::Conversion#${name} is implemented`);
-  return action(args, { signal: new AbortController().signal, streams: { stdin: new PassThrough(), stdout: new PassThrough(), stderr: new PassThrough() } });
+  return action(args, { signal: new AbortController().signal, random: new Random(0), streams: { stdin: new PassThrough(), stdout: new PassThrough(), stderr: new PassThrough() } });
 };
 const raises = (error: string) => (caught: unknown): boolean => CantError.is(caught) && caught.error === error;
 const toNumber = (text: string, base = 10): unknown => call('textToNumber', { text, base });

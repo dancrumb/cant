@@ -52,11 +52,19 @@ const write = (message: CompiledExpression, stream?: string): CompiledExpression
   position: at(1),
 });
 
+/** Everything written to a stream so far. `read()` can give one write at a time, so this reads until there is no more. */
+const read = (stream: PassThrough): string => {
+  const chunks: Buffer[] = [];
+  for (let chunk = stream.read() as Buffer | null; chunk !== null; chunk = stream.read() as Buffer | null) {
+    chunks.push(chunk);
+  }
+  return Buffer.concat(chunks).toString('utf8');
+};
+
 /** Run a program, with `stdin` as its standard input, and give what it wrote to standard output and standard error. */
 const output = async (compiled: CompiledProgram, stdin: Readable = new PassThrough()): Promise<{ stdout: string; stderr: string }> => {
   const stdout = new PassThrough();
   const stderr = new PassThrough();
-  const read = (stream: PassThrough): string => (stream.read() as Buffer | null)?.toString('utf8') ?? '';
   await run(compiled, { root: '/app', streams: { stdin, stdout, stderr } });
   return { stdout: read(stdout), stderr: read(stderr) };
 };
@@ -333,4 +341,32 @@ test("panics, at the statement's position, for what it can't run yet", async () 
 test('refuses a compiled program in another format', async () => {
   const other = { ...program({}, []), format: 0 } as unknown as CompiledProgram;
   await assert.rejects(output(other), /format 0/);
+});
+
+test('reads top-level constants, and makes the same random numbers from the same seed', async () => {
+  const random: CompiledAction = { ...WRITE, parameters: [], returns: { kind: 'base', name: 'NUMBER' }, raises: [], defaultOrder: [] };
+  const draw: CompiledExpression = { type: 'call', action: 'cant::Math#random', arguments: [], position: at(2) };
+  const main = body([], 0, [
+    {
+      type: 'expression',
+      expression: write({ type: 'template', parts: [{ type: 'constant', symbol: 'cant::Math#PI', position: at(1) }, ' ', draw, ' ', draw], position: at(1) }),
+      position: at(1),
+    },
+  ]);
+  const compiled: CompiledProgram = {
+    ...program({ 'main.cant#Main': main, 'cant::Math#random': random }, [{}]),
+    constants: { 'cant::Math#PI': { kind: 'number', value: Math.PI } },
+  };
+  const seeded = async (seed: number): Promise<string> => {
+    const stdout = new PassThrough();
+    await run(compiled, { root: '/app', seed, streams: { stdin: new PassThrough(), stdout, stderr: new PassThrough() } });
+    return read(stdout);
+  };
+  const first = await seeded(42);
+  assert.match(first, /^3\.141592653589793 0\.\d+ 0\.\d+$/);
+  assert.equal(await seeded(42), first);
+  assert.notEqual(await seeded(43), first);
+
+  const missing: CompiledProgram = { ...compiled, constants: {} };
+  await assert.rejects(output(missing), (caught: unknown) => caught instanceof Panic && caught.message.includes('PI has no value'));
 });

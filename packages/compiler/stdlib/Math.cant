@@ -1,0 +1,107 @@
+// cant::Math, the standard library module of operations on NUMBER (docs/adr/0047-math.md). It is a
+// native module (docs/adr/0036-native-modules.md), whose actions the interpreter implements. The
+// compiler embeds this file, and checks calls to cant::Math against it.
+//
+// An action whose result isn't a real number for some arguments raises NotARealNumber for them. A
+// result too large for a NUMBER to hold panics, as an arithmetic operator's does.
+
+// The ratio of a circle's circumference to its diameter.
+export const PI := 3.141592653589793
+
+// The base of the natural logarithm.
+export const E := 2.718281828459045
+
+// The result isn't a real number, as the square root of a negative number isn't.
+export error NotARealNumber
+
+// There is no whole number from `low` to `high`, or one of them is beyond ±2 ** 53.
+export error InvalidRange
+
+// The largest whole number at or below `number`.
+export action floor(number: NUMBER): NUMBER
+    native "./Math.js"
+
+// The smallest whole number at or above `number`.
+export action ceil(number: NUMBER): NUMBER
+    native "./Math.js"
+
+// `number` without its fraction, which is towards zero.
+export action trunc(number: NUMBER): NUMBER
+    native "./Math.js"
+
+// `number` rounded to `places` digits after the decimal point, as Cant writes it, with a tie
+// rounding away from zero. A negative `places` rounds to the left of the point.
+export action round(number: NUMBER, places?: NUMBER := 0): NUMBER
+    native "./Math.js"
+
+// Whether `number` is a whole number.
+export action isWhole(number: NUMBER): BOOLEAN
+    native "./Math.js"
+
+// `number` without its sign.
+export action abs(number: NUMBER): NUMBER
+    native "./Math.js"
+
+// -1, 0 or 1, as `number` is negative, zero or positive.
+export action sign(number: NUMBER): NUMBER
+    native "./Math.js"
+
+// The smallest of `numbers`, or NOTHING when there are none.
+export action min(numbers: Collection<NUMBER>): NUMBER?
+    native "./Math.js"
+
+// The largest of `numbers`, or NOTHING when there are none.
+export action max(numbers: Collection<NUMBER>): NUMBER?
+    native "./Math.js"
+
+// `numbers` added together, in order, or 0 when there are none.
+export action sum(numbers: Collection<NUMBER>): NUMBER
+    native "./Math.js"
+
+// The square root of `number`.
+export action sqrt(number: NUMBER): NUMBER raises NotARealNumber
+    native "./Math.js"
+
+// E to the power `number`.
+export action exp(number: NUMBER): NUMBER
+    native "./Math.js"
+
+// The logarithm of `number` in `base`, which is the natural logarithm when it is left out.
+export action log(number: NUMBER, base?: NUMBER := E): NUMBER raises NotARealNumber
+    native "./Math.js"
+
+// The sine of `angle`, in radians.
+export action sin(angle: NUMBER): NUMBER
+    native "./Math.js"
+
+// The cosine of `angle`, in radians.
+export action cos(angle: NUMBER): NUMBER
+    native "./Math.js"
+
+// The tangent of `angle`, in radians.
+export action tan(angle: NUMBER): NUMBER
+    native "./Math.js"
+
+// The angle, from -PI / 2 to PI / 2, whose sine is `number`.
+export action asin(number: NUMBER): NUMBER raises NotARealNumber
+    native "./Math.js"
+
+// The angle, from 0 to PI, whose cosine is `number`.
+export action acos(number: NUMBER): NUMBER raises NotARealNumber
+    native "./Math.js"
+
+// The angle, from -PI / 2 to PI / 2, whose tangent is `number`.
+export action atan(number: NUMBER): NUMBER
+    native "./Math.js"
+
+// The angle, from -PI to PI, from the positive x axis to the point (`x`, `y`).
+export action atan2(y: NUMBER, x: NUMBER): NUMBER
+    native "./Math.js"
+
+// A number from 0 up to, but not including, 1. It isn't secure.
+export action random(): NUMBER
+    native "./Math.js"
+
+// A whole number from `low` to `high`, including both. It isn't secure.
+export action randomWhole(low: NUMBER, high: NUMBER): NUMBER raises InvalidRange
+    native "./Math.js"

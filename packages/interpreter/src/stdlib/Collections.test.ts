@@ -3,11 +3,12 @@ import { PassThrough } from 'node:stream';
 import { test } from 'node:test';
 import { CantDuration, CantFile } from '@dancrumb/cant-native';
 import { STANDARD_ACTIONS } from './index.ts';
+import { Random } from '../random.ts';
 
 const call = (name: string, args: Record<string, unknown>): unknown => {
   const action = STANDARD_ACTIONS.get(`cant::Collections#${name}`);
   assert.ok(action, `cant::Collections#${name} is implemented`);
-  return action(args, { signal: new AbortController().signal, streams: { stdin: new PassThrough(), stdout: new PassThrough(), stderr: new PassThrough() } });
+  return action(args, { signal: new AbortController().signal, random: new Random(0), streams: { stdin: new PassThrough(), stdout: new PassThrough(), stderr: new PassThrough() } });
 };
 
 test('length counts an array\'s empty slots, and size skips them', () => {

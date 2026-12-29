@@ -2,13 +2,14 @@ import assert from 'node:assert/strict';
 import { PassThrough } from 'node:stream';
 import { test } from 'node:test';
 import { STANDARD_ACTIONS } from './index.ts';
+import { Random } from '../random.ts';
 
 /** Call a cant::Console action, and give what it wrote to standard output and standard error. */
 const call = async (name: string, args: Record<string, unknown>, stderr = new PassThrough()): Promise<{ stdout: string; stderr: string }> => {
   const action = STANDARD_ACTIONS.get(`cant::Console#${name}`);
   assert.ok(action, `cant::Console#${name} is implemented`);
   const stdout = new PassThrough();
-  await action(args, { signal: new AbortController().signal, streams: { stdin: new PassThrough(), stdout, stderr } });
+  await action(args, { signal: new AbortController().signal, random: new Random(0), streams: { stdin: new PassThrough(), stdout, stderr } });
   const read = (stream: PassThrough): string => (stream.read() as Buffer | null)?.toString('utf8') ?? '';
   return { stdout: read(stdout), stderr: read(stderr) };
 };
