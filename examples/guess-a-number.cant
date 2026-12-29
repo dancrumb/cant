@@ -1,0 +1,45 @@
+import IO
+import Math
+import Conversion
+
+const MAX_NUMBER := 100
+
+action MainLoop(): NUMBER
+    body
+        while true
+            // We know the range is fine here, so we just ignore InvalidRange
+            target := ignore Math::randomWhole(low := 1, high := MAX_NUMBER)
+            while true
+                IO::write("\nGuess a number\n")
+                Foo := IO::readline()
+                if Foo instanceOf IO::StreamError
+                    IO::write("OOPS: ${Foo.data.reason}")
+                    return -1
+
+                if isEmpty Foo or Foo == ""
+                    IO::write("Quitter!\n")
+                    return 0
+
+                IO::write("You guessed ${Foo}\n")
+
+                guess := Conversion::textToNumber(Foo)
+
+                if guess instanceOf NotANumber
+                    IO::write("Please only enter numbers")
+                    continue
+                else if guess instanceOf InvalidBase
+                    return 1
+
+                if target < guess
+                    IO::write("Too high")
+                    continue
+                else if target > guess
+                    IO::write("Too low")
+                    continue
+                else
+                    IO::write("You got it right")
+                    break
+
+        return 0
+
+trigger MainLoop on Start
