@@ -35,6 +35,18 @@ test('reports a panic with its source, and exits with 1', () => {
   assert.equal(stderr, ["assert.cant:3:9: panic: The interpreter can't run assert statements yet.", '  |', '3 |         assert 1 == 1', '  |         ^^^^^^^^^^^^^', ''].join('\n'));
 });
 
+test('exits with the number a Start trigger returns', () => {
+  const directory = mkdtempSync(join(tmpdir(), 'cant-cli-'));
+  const entry = join(directory, 'exit.cant');
+  const exits = (value: string): number | null => {
+    writeFileSync(entry, ['action Main(): NUMBER', '    body', `        return ${value}`, 'trigger Main on Start', ''].join('\n'));
+    return cant('run', entry).status;
+  };
+  assert.equal(exits('0'), 0);
+  assert.equal(exits('3'), 3);
+  assert.equal(exits('-1'), 255);
+});
+
 test("prints the package's version", () => {
   const { version } = JSON.parse(readFileSync(join(here, '..', 'package.json'), 'utf8')) as { version: string };
   assert.deepEqual(cant('version'), { status: 0, stdout: `cant ${version}\n`, stderr: '' });

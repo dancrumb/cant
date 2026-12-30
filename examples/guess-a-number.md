@@ -29,11 +29,11 @@ action MainLoop(): NUMBER
     body
         while true
             // We know the range is fine here, so we just ignore InvalidRange
-            target := ignore Math::randomWhole(low := 1, high := MAX_NUMBER)
+            target := Math::randomWhole(low := 1, high := MAX_NUMBER)
             while true
 ```
 
-`Math::randomWhole` can give an `InvalidRange` error, when there is no whole number from `low` to `high`. There is always a whole number from 1 to 100, so we use `ignore` to show that we've chosen not to check for it. If we were wrong, the program would panic, which means it stops with a message, when it came to use `target`.
+`Math::randomWhole` can give an `InvalidRange` error, when there is no whole number from `low` to `high`. There is always a whole number from 1 to 100, so we don't check for it, and just use `target` as a `NUMBER`. If we were wrong, the program would panic, which means it stops with a message.
 
 `target` can't be given another value during a game, because every identifier in Cant is a constant. Each pass of the outer loop makes a new `target`, which is how each game gets its own number.
 
@@ -116,7 +116,9 @@ The `Action` finishes with one more `return`
 
 The program never gets here, because nothing breaks out of the outer loop: the only ways to stop playing are the `return`s inside it. Cant can tell, so you could leave this line out.
 
-The numbers we return don't change how the program exits, since nothing uses the result of an `Action` that a `Start` trigger runs.
+## Exit codes
+
+`MainLoop` returns a `NUMBER`. As it is run by a `Start` trigger, that number becomes the program's exit code, which tells your shell how the program went. We return 0 when you quit, which means that nothing went wrong, and another number when something did. A negative number counts back from 256, so your shell shows `-1` as 255.
 
 ## Starting the game
 

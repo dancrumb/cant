@@ -193,7 +193,8 @@ const printPanic = (panic: Panic, program: CompiledProgram, sourceMap: SourceMap
 /**
  * Run a program (docs/adr/0039-compiled-programs.md#on-the-command-line): compile an entry
  * module and run it, writing nothing, or run a compiled program, from the directory it is in or
- * `--root`. Exit with 1 if the program has problems or panics, or 2 if the file can't be read.
+ * `--root`. Exit with the code its `Start` triggers give (docs/adr/0048-exit-codes.md),
+ * or 1 if the program has problems or panics, or 2 if the file can't be read.
  */
 const runProgram = async (file: string, options: RunOptions): Promise<void> => {
   const path = resolve(file);
@@ -219,7 +220,7 @@ const runProgram = async (file: string, options: RunOptions): Promise<void> => {
   const { program, sourceMap } = compiled;
   const root = options.root === undefined ? compiled.root : resolve(options.root);
   try {
-    await run(program, { root, ...(sourceMap !== undefined && { sourceMap }) });
+    process.exitCode = await run(program, { root, ...(sourceMap !== undefined && { sourceMap }) });
   } catch (caught) {
     if (caught instanceof Panic) {
       printPanic(caught, program, sourceMap);

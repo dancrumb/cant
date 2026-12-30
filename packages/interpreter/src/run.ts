@@ -98,9 +98,12 @@ const moduleOf = (symbol: string): string => symbol.slice(0, symbol.indexOf('#')
  * written, and wait for their actions to finish. A program with a trigger source the interpreter
  * can't run yet doesn't start. A `TestCase` only runs when a program's tests are run.
  *
+ * It gives the program's exit code, from 0 to 255: the first that isn't 0 among those its triggers'
+ * actions return, or 0 (docs/adr/0048-exit-codes.md).
+ *
  * @throws {Panic} when the program panics, which stops it.
  */
-export async function run(program: CompiledProgram, options: RunOptions): Promise<void> {
+export async function run(program: CompiledProgram, options: RunOptions): Promise<number> {
   // A compiled program is read from JSON, so its format is only known when it is checked here.
   const format: unknown = program.format;
   if (format !== COMPILED_FORMAT) {
@@ -118,9 +121,30 @@ export async function run(program: CompiledProgram, options: RunOptions): Promis
     options.streams ?? { stdin: process.stdin, stdout: process.stdout, stderr: process.stderr },
     new Random(options.seed),
   );
+  let exitCode = 0;
   for (const trigger of triggers) {
-    await interpreter.trigger(trigger);
+    const code = exitCodeOf(await interpreter.trigger(trigger), trigger);
+    if (exitCode === 0) {
+      exitCode = code;
+    }
   }
+  return exitCode;
+}
+
+/**
+ * The exit code a `Start` trigger's action gives (docs/adr/0048-exit-codes.md): the
+ * NUMBER it returns, or 0 if it returns anything else. A negative one counts back from 256, as
+ * operating systems take it, so -1 is 255.
+ */
+function exitCodeOf(result: RuntimeValue, trigger: CompiledTrigger): number {
+  const value = operandOf(result);
+  if (value?.kind !== 'number') {
+    return 0;
+  }
+  if (!Number.isInteger(value.value) || value.value < -128 || value.value > 255) {
+    throw new Panic(`${nameOf(trigger.action)} returned ${toText(value)}, but an exit code is a whole number from -128 to 255.`, trigger.position);
+  }
+  return value.value < 0 ? value.value + 256 : value.value;
 }
 
 class Interpreter {
@@ -135,8 +159,8 @@ class Interpreter {
     this.random = random;
   }
 
-  /** Run a trigger's action, with its arguments. An error the action gives stops the program. */
-  async trigger(trigger: CompiledTrigger): Promise<void> {
+  /** Run a trigger's action, with its arguments, and give its result. An error the action gives stops the program. */
+  async trigger(trigger: CompiledTrigger): Promise<RuntimeValue> {
     const action = this.action(trigger.action, trigger.position);
     const args: (RuntimeValue | undefined)[] = [];
     for (const parameter of action.parameters) {
@@ -147,6 +171,7 @@ class Interpreter {
     if (result.kind === 'raised') {
       throw new Panic(`${nameOf(trigger.action)} gave ${nameOf(result.error)}, which nothing handled.`, trigger.position);
     }
+    return result;
   }
 
   private action(symbol: string, position: SourcePosition): CompiledAction {

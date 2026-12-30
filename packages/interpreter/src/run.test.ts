@@ -451,6 +451,42 @@ test("panics, at the statement's position, for what it can't run yet", async () 
   await assert.rejects(output(program({ 'main.cant#Main': body([], 0, []) }, [{ source: 'Schedule' }])), Panic);
 });
 
+test("gives the exit code its Start triggers' actions return", async () => {
+  const returns = (value: Extract<CompiledExpression, { type: 'value' }>['value']): CompiledAction => ({
+    ...body([], 0, [{ type: 'return', value: { type: 'value', value, position: at(1) }, position: at(1) }]),
+    returns: { kind: 'base', name: 'NUMBER' },
+  });
+  const number = (value: number): CompiledAction => returns({ kind: 'number', value });
+  const exit = (...actions: CompiledAction[]): Promise<number> =>
+    run(
+      program(
+        Object.fromEntries(actions.map((action, index) => [`main.cant#A${String(index)}`, action])),
+        actions.map((_, index) => ({ action: `main.cant#A${String(index)}`, position: at(8) })),
+      ),
+      { root: '/app' },
+    );
+
+  assert.equal(await exit(), 0);
+  assert.equal(await exit(number(0)), 0);
+  assert.equal(await exit(number(255)), 255);
+  assert.equal(await exit(number(-1)), 255);
+  assert.equal(await exit(number(-128)), 128);
+  assert.equal(await exit(returns({ kind: 'enum', enum: 'main.cant#Code', value: { kind: 'number', value: 4 } })), 4);
+  // Nothing, or a value that isn't a number, is 0.
+  assert.equal(await exit(body([], 0, [])), 0);
+  assert.equal(await exit(returns({ kind: 'text', value: '7' })), 0);
+  // The first that isn't 0, though the later triggers still run.
+  assert.equal(await exit(number(0), number(2), number(3), number(0)), 2);
+  for (const bad of [1.5, 256, -129]) {
+    await assert.rejects(exit(number(2), number(bad)), (caught: unknown) => {
+      assert.ok(caught instanceof Panic);
+      assert.equal(caught.message, `A1 returned ${String(bad)}, but an exit code is a whole number from -128 to 255.`);
+      assert.equal(caught.position?.start.line, 8);
+      return true;
+    });
+  }
+});
+
 test('refuses a compiled program in another format', async () => {
   const other = { ...program({}, []), format: 0 } as unknown as CompiledProgram;
   await assert.rejects(output(other), /format 0/);

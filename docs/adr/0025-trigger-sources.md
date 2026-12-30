@@ -71,6 +71,8 @@ Earlier ADRs already constrain trigger sources:
 - What a trigger reports when its action panics is decided by the interpreter ([ADR 0023](0023-error-handling.md)).
 - Queue-driven triggers remain an example of a source, though there is no statement for putting messages on a queue.
 
+The value that a `Start` trigger's action returns gives the program's exit code ([ADR 0048](0048-exit-codes.md)).
+
 ## Deferred
 
 - **Where sources come from.** To be decided later. Is a source's definition (its name, built-ins and parameters) written in Cant, for example as a declaration whose implementation the interpreter supplies, or is it built into the interpreter? Can a module provide sources that a program imports ([ADR 0006](0006-imports.md)), such as a native module ([ADR 0036](0036-native-modules.md))? Are source names keywords, or ordinary names that can be namespaced, as in `on http::Request`?
