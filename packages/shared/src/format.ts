@@ -275,12 +275,6 @@ class Printer {
   }
 
   private action(node: Ast.ActionDeclaration, exported: string): Doc {
-    const clauses: { keyword: string; names: (Ast.Name | Ast.BuiltIn)[] }[] = [
-      { keyword: 'raises', names: node.raises },
-      { keyword: 'passes', names: node.passes },
-    ].filter(({ names }) => names.length > 0);
-    clauses.sort((a, b) => firstStart(a.names) - firstStart(b.names));
-
     const header = cat(
       text(`${exported}action `, startOf(node)),
       this.name(node.name),
@@ -301,13 +295,11 @@ class Printer {
       text('): '),
       this.type(node.returnType),
       text(node.optional ? '?' : ''),
-      ...clauses.map(({ keyword, names }) =>
-        cat(text(` ${keyword} `), join(names.map((name) => this.expression(name)), ', ')),
-      ),
+      node.raises.length === 0 ? [] : cat(text(' raises '), join(node.raises.map((name) => this.expression(name)), ', ')),
     );
 
-    // The signature ends with its return type or the last name in a clause.
-    const signatureEnd = Math.max(endOf(node.returnType), ...clauses.flatMap(({ names }) => names.map(endOf)));
+    // The signature ends with its return type or the last error in its `raises` clause.
+    const signatureEnd = Math.max(endOf(node.returnType), ...node.raises.map(endOf));
     const implementation =
       node.native === undefined
         ? withBlock(

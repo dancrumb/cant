@@ -46,7 +46,7 @@ export type Type =
    * An error return type: a value of `value`, or one of the errors in `errors`, or any error at
    * all when `anyError` is set (docs/adr/0023-error-handling.md).
    */
-  | { kind: 'result'; value: Type; errors: readonly ModuleSymbol[]; anyError: boolean }
+  | { kind: 'result'; value: Type; errors: readonly ModuleSymbol[]; anyError: boolean; /** Whether the program ignores its errors. */ ignored?: true }
   | { kind: 'optional'; inner: Type }
   /** The unnamed type of `@subject` (docs/adr/0010-security.md). */
   | { kind: 'subject' }

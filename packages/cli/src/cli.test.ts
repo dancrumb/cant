@@ -47,6 +47,33 @@ test('exits with the number a Start trigger returns', () => {
   assert.equal(exits('-1'), 255);
 });
 
+test('gives an error an action defers to its caller, or to the trigger', () => {
+  const directory = mkdtempSync(join(tmpdir(), 'cant-cli-'));
+  const entry = join(directory, 'defer.cant');
+  const lines = [
+    'import IO',
+    'import Math',
+    'action Double(low: NUMBER): NUMBER raises InvalidRange',
+    '    body',
+    '        picked := Math::randomWhole(low := low, high := 1)',
+    '        return picked * 2',
+    'action Main(): VOID',
+    '    body',
+    '        IO::write("${ignore Double(1)} ")',
+    '        doubled := Double(5)',
+    '        if doubled instanceOf InvalidRange',
+    '            IO::write("caught")',
+    'trigger Main on Start',
+  ];
+  writeFileSync(entry, lines.join('\n'));
+  assert.deepEqual(cant('run', entry), { status: 0, stdout: '2 caught', stderr: '' });
+
+  writeFileSync(entry, ['import Math', 'action Main(): NUMBER raises InvalidRange', '    body', '        return Math::randomWhole(low := 5, high := 1)', 'trigger Main on Start'].join('\n'));
+  const { status, stderr } = cant('run', entry);
+  assert.equal(status, 1);
+  assert.match(stderr, /panic: Main gave InvalidRange, which nothing handled/);
+});
+
 test("prints the package's version", () => {
   const { version } = JSON.parse(readFileSync(join(here, '..', 'package.json'), 'utf8')) as { version: string };
   assert.deepEqual(cant('version'), { status: 0, stdout: `cant ${version}\n`, stderr: '' });

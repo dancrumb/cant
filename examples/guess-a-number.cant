@@ -8,7 +8,7 @@ action MainLoop(): NUMBER
     body
         while true
             // We know the range is fine here, so we just ignore InvalidRange
-            target := Math::randomWhole(low := 1, high := MAX_NUMBER)
+            target := ignore Math::randomWhole(low := 1, high := MAX_NUMBER)
             while true
                 IO::write("\nGuess a number\n")
                 input := IO::readline()
@@ -39,7 +39,5 @@ action MainLoop(): NUMBER
                 else
                     IO::write("You got it right")
                     break
-
-        return 0
 
 trigger MainLoop on Start

@@ -62,7 +62,7 @@ const WHERE: Record<string, string> = {
   error: "only in a test case's `assertions`",
   anonymous: 'only after `@subject is`',
   defined: 'only after `@subject is`',
-  all: 'only in an entity\'s `expose` and `hide` blocks, and in `passes @all`',
+  all: 'only in an entity\'s `expose` and `hide` blocks, and in `raises @all`',
   entity: "only as a member name in a test case's `subject`",
   id: 'nowhere: it cannot be read in Cant code',
 };

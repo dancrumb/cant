@@ -17,7 +17,6 @@ const WRITE: CompiledAction = {
   returns: { kind: 'void' },
   optional: false,
   raises: ['cant::IO#StreamError'],
-  passes: [],
   defaultOrder: [1],
   implementation: { kind: 'standard' },
   position: at(1),
@@ -40,7 +39,6 @@ const body = (parameters: CompiledAction['parameters'], locals: number, statemen
   returns: { kind: 'void' },
   optional: false,
   raises: [],
-  passes: [],
   defaultOrder: parameters.flatMap((parameter, index) => (parameter.default === undefined ? [] : [index])),
   implementation: { kind: 'body', locals, body: statements },
   position: at(1),
@@ -105,7 +103,6 @@ test('gives a map literal to native code, and lets cant::Console write to the pr
     returns: { kind: 'void' },
     optional: false,
     raises: [],
-    passes: [],
     defaultOrder: [],
     implementation: { kind: 'standard' },
     position: at(1),
@@ -188,7 +185,6 @@ const READ: CompiledAction = {
   returns: { kind: 'array', element: { kind: 'base', name: 'NUMBER' } },
   optional: false,
   raises: ['cant::IO#StreamError'],
-  passes: [],
   defaultOrder: [0],
   implementation: { kind: 'standard' },
   position: at(1),
@@ -266,7 +262,7 @@ test('applies binary operators, short-circuiting and, or and orElse', async () =
     position: at(1),
   });
   const show = (expression: CompiledExpression): CompiledStatement => ({ type: 'expression', expression: write({ type: 'template', parts: [expression, ';'], position: at(1) }), position: at(1) });
-  const empty: CompiledExpression = { type: 'unwrap', value: { type: 'call', action: 'main.cant#Nothing', arguments: [], position: at(1) }, position: at(1) };
+  const empty: CompiledExpression = { type: 'unwrap', value: { type: 'call', action: 'main.cant#Nothing', arguments: [], position: at(1) }, ignored: false, position: at(1) };
   const compiled = program(
     {
       'main.cant#Nothing': { ...body([], 0, [{ type: 'return', value: { type: 'nothing' }, position: at(1) }]), returns: { kind: 'base', name: 'TEXT' }, optional: true },
@@ -403,6 +399,48 @@ test('skips the empty slots of an array in a for loop', async (t) => {
   ]);
   const sparse: CompiledAction = { ...READ, parameters: [], raises: [], defaultOrder: [] };
   assert.deepEqual(await output(program({ 'main.cant#Main': main, 'cant::Test#sparse': sparse }, [{}])), { stdout: '1;3;', stderr: '' });
+});
+
+test('ends the action with an error it defers, and panics for one it ignores', async () => {
+  const number = (value: number): CompiledExpression => ({ type: 'value', value: { kind: 'number', value }, position: at(1) });
+  const divide: CompiledExpression = { type: 'binary', operator: '/', left: number(1), right: number(0), position: at(3) };
+  const zero = 'cant::Errors#DivisionByZero';
+  const attempt: CompiledExpression = { type: 'call', action: 'main.cant#Try', arguments: [], position: at(1) };
+  const caught: CompiledStatement = {
+    type: 'if',
+    test: { type: 'instanceOf', value: attempt, target: { kind: 'named', symbol: zero }, position: at(1) },
+    then: [say(text('caught'))],
+    else: [say(text('fine'))],
+    position: at(1),
+  };
+  const attempts = async (...statements: CompiledStatement[]): Promise<string> => {
+    const compiled = program({ 'main.cant#Try': { ...body([], 1, statements), raises: [zero] }, 'main.cant#Main': body([], 0, [caught]) }, [{}]);
+    compiled.types[zero] = { kind: 'error' };
+    return (await output(compiled)).stdout;
+  };
+  const show = (ignored: boolean): CompiledStatement => say({ type: 'template', parts: [{ type: 'unwrap', value: divide, ignored, position: at(3) }], position: at(1) });
+  const loop = (inner: CompiledStatement): CompiledStatement => ({ type: 'while', test: always, body: [inner], position: at(1) });
+
+  // It ends the action where it is used, from inside a loop too, and its caller gets the error.
+  assert.equal(await attempts(say(text('before ')), loop(show(false)), say(text('after '))), 'before caught');
+  // Holding it isn't using it.
+  assert.equal(await attempts({ type: 'let', slot: 0, value: divide, position: at(1) }, say(text('after '))), 'after fine');
+  // On its own line, only the errors it defers end the action.
+  const alone = (defers?: string[] | 'all'): CompiledStatement => ({ type: 'expression', expression: divide, ...(defers !== undefined && { defers }), position: at(1) });
+  assert.equal(await attempts(alone([zero]), say(text('after '))), 'caught');
+  assert.equal(await attempts(alone('all'), say(text('after '))), 'caught');
+  assert.equal(await attempts(alone(['main.cant#Other']), say(text('after '))), 'after fine');
+  assert.equal(await attempts(alone(), say(text('after '))), 'after fine');
+
+  await assert.rejects(attempts(show(true)), (thrown: unknown) => {
+    assert.ok(thrown instanceof Panic);
+    assert.equal(thrown.message, 'This held DivisionByZero, so it has no value to use.');
+    assert.equal(thrown.position?.start.line, 3);
+    return true;
+  });
+  // An ignored result keeps its error, so it can still be checked.
+  const kept = { type: 'unary', operator: 'ignore', argument: divide, position: at(1) } as const;
+  assert.equal(await attempts({ type: 'return', value: kept, position: at(1) }), 'caught');
 });
 
 test("reads an object's fields, and an error's data", async () => {

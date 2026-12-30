@@ -484,7 +484,7 @@ test("checks calls against cant::Time's declarations", () => {
   assert.deepEqual(
     problems(
       'import Time into Time',
-      'action A(): TEXT passes Time::UnknownTimeZone',
+      'action A(): TEXT raises Time::UnknownTimeZone',
       '    body',
       '        due := Time::addDays(time := @now, days := 30, zone := "Europe/London")',
       '        if due instanceOf Time::UnknownTimeZone or due instanceOf Time::NotWholeNumber',

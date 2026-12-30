@@ -26,7 +26,7 @@ test('spaces declarations, signatures and named values', () => {
     lines(
       'import   acme::Payments   into payments',
       'export const LIMIT:NUMBER:=0xFF_FF',
-      'action SayHello( name:TEXT , greeting ?:TEXT:="Hi" ):VOID passes @all',
+      'action SayHello( name:TEXT , greeting ?:TEXT:="Hi" ):VOID raises @all',
       '    body',
       '        IO::write(stream:=@stdout, message:="Hello")',
       'trigger SayHello on Start',
@@ -34,7 +34,7 @@ test('spaces declarations, signatures and named values', () => {
     lines(
       'import acme::Payments into payments',
       'export const LIMIT: NUMBER := 0xFF_FF',
-      'action SayHello(name: TEXT, greeting?: TEXT := "Hi"): VOID passes @all',
+      'action SayHello(name: TEXT, greeting?: TEXT := "Hi"): VOID raises @all',
       '    body',
       '        IO::write(stream := @stdout, message := "Hello")',
       'trigger SayHello on Start',
@@ -188,10 +188,10 @@ test('keeps single blank lines, but none at the start of a block or before a clo
   );
 });
 
-test("keeps a trigger's blocks and an action's clauses in source order", () => {
+test("keeps a trigger's blocks and an action's errors in source order", () => {
   formatsTo(
     lines(
-      'action A(): VOID passes @all raises Bad',
+      'action A(): VOID raises @all, Bad',
       '    native "./a.ts"',
       'trigger A on TestCase',
       '    parameters',
@@ -202,7 +202,7 @@ test("keeps a trigger's blocks and an action's clauses in source order", () => {
       '        @result == 1, "one"',
     ),
     lines(
-      'action A(): VOID passes @all raises Bad',
+      'action A(): VOID raises @all, Bad',
       '    native "./a.ts"',
       'trigger A on TestCase',
       '    parameters',

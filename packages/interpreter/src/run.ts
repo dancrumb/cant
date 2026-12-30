@@ -61,6 +61,20 @@ export class Panic extends Error {
   }
 }
 
+/**
+ * An unchecked result that held an error when it was used, which ends the action, and gives the
+ * error to its caller (docs/adr/0023-error-handling.md). It never leaves `call`.
+ */
+class Deferral extends Error {
+  readonly result: RuntimeValue;
+
+  constructor(result: RuntimeValue) {
+    super('An error was deferred outside an action.');
+    this.name = 'Deferral';
+    this.result = result;
+  }
+}
+
 type StreamName = keyof Streams;
 
 /** A value while the program runs: a Cant value, a standard stream, or what a call gives. */
@@ -184,6 +198,18 @@ class Interpreter {
 
   /** Call an action, with a value, or `undefined` for one left out, for each of its parameters, in order. */
   private async call(symbol: string, args: (RuntimeValue | undefined)[], position: SourcePosition): Promise<RuntimeValue> {
+    try {
+      return await this.perform(symbol, args, position);
+    } catch (caught) {
+      if (caught instanceof Deferral) {
+        return caught.result;
+      }
+      throw caught;
+    }
+  }
+
+  /** Work out an action's defaults and run it, which a `Deferral` can end. */
+  private async perform(symbol: string, args: (RuntimeValue | undefined)[], position: SourcePosition): Promise<RuntimeValue> {
     const action = this.action(symbol, position);
     // Parameters hold the first slots, in order, so a default can refer to the others (docs/adr/0020-action-parameters.md).
     const frame: (RuntimeValue | undefined)[] = [...args];
@@ -250,10 +276,15 @@ class Interpreter {
   /** Run a statement, and give how it exits the statements around it, if it does. */
   private async statement(statement: CompiledStatement, frame: (RuntimeValue | undefined)[]): Promise<Exit | undefined> {
     switch (statement.type) {
-      case 'expression':
-        // A result that isn't used is ignored, even one that holds an error (docs/adr/0023-error-handling.md).
-        await this.evaluate(statement.expression, frame);
+      case 'expression': {
+        // An error the action lists ends it. Any other is ignored (docs/adr/0023-error-handling.md).
+        const value = await this.evaluate(statement.expression, frame);
+        const { defers } = statement;
+        if (value.kind === 'raised' && defers !== undefined && (defers === 'all' || defers.includes(value.error))) {
+          throw new Deferral(value);
+        }
         return undefined;
+      }
       case 'let':
         frame[statement.slot] = await this.evaluate(statement.value, frame);
         return undefined;
@@ -342,7 +373,10 @@ class Interpreter {
       case 'unwrap': {
         const value = await this.evaluate(expression.value, frame, fields);
         if (value.kind === 'raised') {
-          throw new Panic(`This held ${nameOf(value.error)}, which was used without being checked.`, expression.position);
+          if (!expression.ignored) {
+            throw new Deferral(value);
+          }
+          throw new Panic(`This held ${nameOf(value.error)}, so it has no value to use.`, expression.position);
         }
         return value;
       }
@@ -529,8 +563,8 @@ class Interpreter {
       case 'isEmpty':
         return { kind: 'boolean', value: value.kind === 'nothing' };
       case 'ignore':
-        // An ignored error is dropped (docs/adr/0023-error-handling.md).
-        return value.kind === 'raised' ? NOTHING : value;
+        // The result keeps its error, which panics if the program uses it (docs/adr/0023-error-handling.md).
+        return value;
     }
     throw new Panic(`${operator} can't be applied to a ${value.kind}.`, position);
   }

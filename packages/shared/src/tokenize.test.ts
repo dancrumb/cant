@@ -254,7 +254,7 @@ test('tokenizes built-in values', () => {
 
 test('tokenizes contextual keywords only where they are special', () => {
   const source = [
-    'action A(raises: TEXT): VOID raises X passes @all',
+    'action A(raises: TEXT): VOID raises X, @all',
     '    body',
     '        raise X with data',
     '        with := auth',
@@ -298,7 +298,6 @@ test('tokenizes contextual keywords only where they are special', () => {
     'keyword:TEXT',
     'keyword:VOID',
     'keyword:raises',
-    'keyword:passes',
     'keyword:body',
     'keyword:raise',
     'keyword:with',

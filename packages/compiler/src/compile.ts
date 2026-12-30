@@ -386,9 +386,9 @@ frame.slot(parameter.name);
       optional: parameter.optional,
       ...(parameter.defaultValue !== undefined && { default: this.expression(parameter.defaultValue, frame) }),
     }));
-    const passes = action.passes.some((name) => name.type === 'builtIn')
+    const raises = action.raises.some((name) => name.type === 'builtIn')
       ? ('all' as const)
-      : action.passes.flatMap((name) => (name.type === 'builtIn' ? [] : [this.reference(name)]));
+      : action.raises.flatMap((name) => (name.type === 'builtIn' ? [] : [this.reference(name)]));
 
     let implementation: CompiledAction['implementation'];
     if (action.native === undefined) {
@@ -407,8 +407,7 @@ frame.slot(parameter.name);
       parameters,
       returns: action.returnType.type === 'voidType' ? { kind: 'void' } : this.typeRef(action.returnType),
       optional: action.optional,
-      raises: action.raises.map((name) => this.reference(name)),
-      passes,
+      raises,
       defaultOrder: this.defaultOrder(action.parameters, 'parameter'),
       implementation,
       position: this.position(action.position),
@@ -586,8 +585,15 @@ members.push([field.name.value, member]);
   private statement(statement: Statement, frame: Frame, ignored: boolean): CompiledStatement {
     const position = this.position(statement.position);
     switch (statement.type) {
-      case 'expressionStatement':
-        return { type: 'expression', expression: this.expression(statement.expression, frame), position };
+      case 'expressionStatement': {
+        const defers = this.checked.types.deferred.get(statement.expression);
+        return {
+          type: 'expression',
+          expression: this.expression(statement.expression, frame),
+          ...(defers !== undefined && { defers: defers === 'all' ? defers : defers.map((symbol) => this.symbolId(symbol)) }),
+          position,
+        };
+      }
       case 'assignment':
         if (statement.target.type === 'identifier') {
           return { type: 'let', slot: frame.slot(statement.target), value: this.expression(statement.value, frame), position };
@@ -700,9 +706,10 @@ return target.value;
     }
 
     let node = this.plain(expression, frame);
-    if (this.checked.types.unwrapped.has(expression)) {
-node = { type: 'unwrap', value: node, position };
-}
+    const use = this.checked.types.unwrapped.get(expression);
+    if (use !== undefined) {
+      node = { type: 'unwrap', value: node, ignored: use.ignored, position };
+    }
     if (target === undefined) {
 return node;
 }

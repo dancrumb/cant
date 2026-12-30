@@ -95,6 +95,10 @@ const result = (
     ? value
     : { kind: "result", value, errors, anyError };
 
+/** A result the program ignores, which it can use without checking, and panics if it holds an error. */
+const asIgnored = (type: Type): Type =>
+  type.kind === "result" ? { ...type, ignored: true } : type;
+
 /** A result held in an identifier, which must be handled before the action ends. */
 interface HeldResult {
   name: Identifier;
@@ -121,9 +125,9 @@ interface HeldResult {
  *   `or`, early returns and `assert` (docs/adr/0014-optionals.md, 0016, 0033, 0010);
  * - values that can't be interpolated into text (docs/adr/0011-converting-values-to-text.md);
  * - actions that can end without returning a value;
- * - error handling (docs/adr/0023-error-handling.md): `raises` and `passes` clauses, results
- *   that are never handled, unchecked results returned, errors raised or passed that the action
- *   doesn't declare, `raise` data, errors from `/` and `%` and from statements, and the types of
+ * - error handling (docs/adr/0023-error-handling.md): `raises` clauses, results that are never
+ *   handled, unchecked results used whose errors are neither listed nor ignored, errors raised or
+ *   passed that the action doesn't declare, `raise` data, errors from `/` and `%` and from statements, and the types of
  *   `@result` and `@error`.
  */
 /**
@@ -135,8 +139,13 @@ export interface TypeRecord {
   types: Map<Expression, Type>;
   /** The type each expression's value must fit, where one is expected. */
   expected: Map<Expression, Type>;
-  /** The expressions whose result is used unchecked, which panics if it holds an error. */
-  unwrapped: Set<Expression>;
+  /**
+   * The expressions whose result is used unchecked. If it holds an error, that ends the action
+   * with the error, or panics if it is ignored.
+   */
+  unwrapped: Map<Expression, { ignored: boolean }>;
+  /** The errors that a call on its own line ends the action with, if it gives one. */
+  deferred: Map<Expression, readonly ModuleSymbol[] | "all">;
   /** The fields of named models, as the type checker reads them. */
   modelFields: ModelFields;
 }
@@ -158,6 +167,7 @@ export function checkTypes(program: ResolvedProgram): {
       types: shared.types,
       expected: shared.expected,
       unwrapped: shared.unwrapped,
+      deferred: shared.deferred,
       modelFields: shared.modelFields,
     },
   };
@@ -170,7 +180,11 @@ class SharedTypes {
   readonly working = new Set<ConstDeclaration>();
   readonly types = new Map<Expression, Type>();
   readonly expected = new Map<Expression, Type>();
-  readonly unwrapped = new Set<Expression>();
+  readonly unwrapped = new Map<Expression, { ignored: boolean }>();
+  readonly deferred = new Map<
+    Expression,
+    readonly ModuleSymbol[] | "all"
+  >();
   /** The values of constant expressions, from the evaluator the interpreter shares. */
   readonly constantValues: ConstantValues;
   private readonly program: ResolvedProgram;
@@ -350,9 +364,12 @@ class TypeChecker {
   private readonly localValues = new Map<Identifier, Value>();
   /** The results held in identifiers, which must be handled. */
   private readonly held = new Map<Identifier, HeldResult>();
-  /** The expressions whose results were used unchecked, which `return` can't use. */
-  private readonly usedResults = new Set<Expression>();
-  /** The action being checked, for its return type and error clauses. */
+  /**
+   * Whether an unchecked result can be used freely: in a test case's assertions, and in a model
+   * field's default, which have no `raises` clause (docs/adr/0023-error-handling.md).
+   */
+  private lenient = false;
+  /** The action being checked, for its return type and `raises` clause. */
   private action: ActionDeclaration | undefined;
   /** The trigger being checked, for `@result` and `@error`. */
   private trigger: TriggerDeclaration | undefined;
@@ -405,7 +422,7 @@ class TypeChecker {
   private checkAction(action: ActionDeclaration): void {
     this.action = action;
     this.held.clear();
-    this.checkErrorClauses(action);
+    this.checkRaises(action);
     for (const parameter of action.parameters) {
       const type = typeOf(parameter.valueType, this.references);
       // A parameter with a default always has a value inside the action (docs/adr/0014-optionals.md).
@@ -446,11 +463,11 @@ class TypeChecker {
     this.action = undefined;
   }
 
-  /** An error can be listed once, in one clause, and only `passes` can take `@all` (docs/adr/0023-error-handling.md). */
-  private checkErrorClauses(action: ActionDeclaration): void {
+  /** An error can be listed once, and a native action can't list `@all` (docs/adr/0023-error-handling.md, 0036). */
+  private checkRaises(action: ActionDeclaration): void {
     const seen = new Map<string, Name>();
     let all = false;
-    for (const name of [...action.raises, ...action.passes]) {
+    for (const name of action.raises) {
       if (name.type === "builtIn") {
         if (all) {
           this.report(
@@ -458,6 +475,15 @@ class TypeChecker {
           );
         }
         all = true;
+        if (action.native !== undefined) {
+          this.report(
+            error(
+              "native-all",
+              "A native action must name each error it raises, so it can't list `@all`.",
+              name.position,
+            ),
+          );
+        }
         continue;
       }
       const symbol = this.references.get(name);
@@ -469,21 +495,12 @@ class TypeChecker {
         this.report(
           error(
             "duplicate-error",
-            `${symbol.name} is already listed, on line ${String(earlier.position.start.line)}. An error can be listed once, in one clause.`,
+            `${symbol.name} is already listed, on line ${String(earlier.position.start.line)}. An error can be listed once.`,
             name.position,
           ),
         );
       }
       seen.set(symbolKey(symbol), name);
-    }
-    if (action.native !== undefined && action.passes.length > 0) {
-      this.report(
-        error(
-          "native-passes",
-          "A native action can't have a `passes` clause, since it doesn't call Cant actions. List its errors in `raises`.",
-          action.passes[0]?.position ?? action.name.position,
-        ),
-      );
     }
   }
 
@@ -495,7 +512,7 @@ class TypeChecker {
     return action.optional ? optional(type) : type;
   }
 
-  /** What calling an action gives: its value, or one of the errors it raises or passes. */
+  /** What calling an action gives: its value, or one of the errors in its `raises` clause. */
   private actionResult(
     action: ActionDeclaration,
     extra: readonly ModuleSymbol[] = [],
@@ -503,7 +520,7 @@ class TypeChecker {
   ): Type {
     const errors: ModuleSymbol[] = [...extra];
     let anyError = false;
-    for (const name of [...action.raises, ...action.passes]) {
+    for (const name of action.raises) {
       if (name.type === "builtIn") {
         anyError = true;
         continue;
@@ -528,6 +545,7 @@ class TypeChecker {
     for (const field of fields) {
       this.bindings.set(field.name, fieldType(field, this.references));
     }
+    this.lenient = true;
     for (const field of fields) {
       if (field.defaultValue === undefined) {
         continue;
@@ -540,6 +558,7 @@ class TypeChecker {
         false,
       );
     }
+    this.lenient = false;
   }
 
   /** A constant's type: the one it declares, or its value's (docs/adr/0034-top-level-constants.md). */
@@ -559,6 +578,11 @@ class TypeChecker {
       return UNCHECKED;
     }
     this.shared.working.add(constant);
+    // A constant can be reached from the body that uses it, whose `raises` clause doesn't cover it.
+    const { action, ignoring, lenient } = this;
+    this.action = undefined;
+    this.ignoring = false;
+    this.lenient = false;
     let type: Type;
     if (constant.valueType === undefined) {
       type = this.value(constant.value, NO_FACTS).type;
@@ -573,6 +597,9 @@ class TypeChecker {
         true,
       );
     }
+    this.action = action;
+    this.ignoring = ignoring;
+    this.lenient = lenient;
     this.shared.working.delete(constant);
     this.shared.constants.set(constant, type);
     return type;
@@ -629,6 +656,7 @@ class TypeChecker {
       );
     }
 
+    this.lenient = true;
     let asserted = facts;
     for (const assertion of trigger.assertions ?? []) {
       this.condition(assertion.test, asserted, "An assertion");
@@ -636,6 +664,7 @@ class TypeChecker {
       // Each assertion is only reached when those before it held (docs/adr/0037-test-case-trigger-source.md).
       asserted = extend(asserted, this.narrow(assertion.test, true, asserted));
     }
+    this.lenient = false;
     this.trigger = undefined;
   }
 
@@ -759,9 +788,10 @@ class TypeChecker {
     const go = { facts, terminates: false };
     switch (statement.type) {
       case "expressionStatement":
-        // A call whose result isn't used is ignored (docs/adr/0023-error-handling.md).
-        this.expression(statement.expression, facts);
-        return go;
+        return {
+          facts: this.unusedResult(statement.expression, facts),
+          terminates: false,
+        };
       case "assignment":
         this.assignment(statement.target, statement.value, facts, ignored);
         return go;
@@ -836,8 +866,12 @@ class TypeChecker {
         }
         // After an `if` whose branch always leaves, the code only runs when the other branch's
         // condition held, so it keeps that narrowing (docs/adr/0016-handling-optional-values.md).
+        // An `else if` adds what it narrows in the same way.
         if (then.terminates) {
-          return { facts: whenFalse, terminates: false };
+          return {
+            facts: alternate?.type === "if" ? otherwise.facts : whenFalse,
+            terminates: false,
+          };
         }
         if (otherwise.terminates && alternate !== undefined) {
           return { facts: whenTrue, terminates: false };
@@ -881,6 +915,33 @@ class TypeChecker {
     }
   }
 
+  /**
+   * An expression on its own line, whose result isn't used. It ends the action with an error the
+   * action lists, and ignores any other (docs/adr/0023-error-handling.md). `ignore user` marks
+   * `user` as ignored from here on, which is what this gives.
+   */
+  private unusedResult(expression: Expression, facts: Facts): Facts {
+    const { type } = this.expression(expression, facts);
+    if (type.kind !== "result") {
+      return facts;
+    }
+    if (expression.type === "unary" && expression.operator === "ignore") {
+      const key = this.key(expression.argument);
+      return key === undefined ? facts : extend(facts, new Map([[key, type]]));
+    }
+    if (expression.type !== "identifier") {
+      const listed = this.listedErrors();
+      const defers =
+        listed === "all" || type.anyError
+          ? listed
+          : type.errors.filter((symbol) => includes(listed, symbol));
+      if (defers.length > 0) {
+        this.shared.deferred.set(expression, defers);
+      }
+    }
+    return facts;
+  }
+
   private assignment(
     target: Expression,
     value: Expression,
@@ -908,14 +969,12 @@ class TypeChecker {
         this.localValues.set(target, known);
       }
       if (typed.type.kind === "result") {
-        // `owner := ignore FindUser(email)` keeps the result, already marked as ignored.
-        const markedIgnored =
-          value.type === "unary" && value.operator === "ignore";
         this.held.set(target, {
           name: target,
           errors: typed.type.errors,
           anyError: typed.type.anyError,
-          handled: markedIgnored,
+          // `owner := ignore FindUser(email)` keeps the result, already marked as ignored.
+          handled: typed.type.ignored === true,
           checked: new Set(),
         });
       }
@@ -1047,11 +1106,7 @@ class TypeChecker {
     if (ignored || this.action === undefined) {
       return;
     }
-    const declared = this.action.raises.some((raised) => {
-      const symbol = this.references.get(raised);
-      return symbol !== undefined && sameSymbol(symbol, builtInError(name));
-    });
-    if (declared) {
+    if (includes(this.listedErrors(), builtInError(name))) {
       return;
     }
     this.report(
@@ -1114,16 +1169,6 @@ class TypeChecker {
       "The returned value",
       true,
     );
-    // A value that may hold an error can't be returned (docs/adr/0023-error-handling.md).
-    if (this.containsUsedResult(argument)) {
-      this.report(
-        error(
-          "return-unchecked",
-          "This uses a result that may hold an error, which `return` can't give. Check it with `instanceOf` first, or use it before the `return`, or `pass` it.",
-          argument.position,
-        ),
-      );
-    }
     // Converting a value that isn't known now to an enum is checked when the program runs, and
     // raises InvalidEnumValue from the action (docs/adr/0013-enums.md).
     const target = expected.kind === "optional" ? expected.inner : expected;
@@ -1151,11 +1196,7 @@ class TypeChecker {
     if (symbol === undefined || action === undefined) {
       return;
     }
-    const listed = action.raises.some((name) => {
-      const raised = this.references.get(name);
-      return raised !== undefined && sameSymbol(raised, symbol);
-    });
-    if (!listed) {
+    if (!includes(this.listedErrors(), symbol)) {
       this.report(
         error(
           "undeclared-error",
@@ -1303,33 +1344,26 @@ class TypeChecker {
       return;
     }
 
-    const passesAll = action.passes.some((name) => name.type === "builtIn");
-    if (passesAll) {
+    const listed = this.listedErrors();
+    if (listed === "all") {
       return;
     }
     if (anyError) {
       this.report(
         error(
           "undeclared-error",
-          `This may hold any error, so ${action.name.value} can only pass it with \`passes @all\`.`,
+          `This may hold any error, so ${action.name.value} can only pass it with \`raises @all\`.`,
           argument.position,
         ),
       );
       return;
     }
-    const declared = [...action.raises, ...action.passes].flatMap((name) => {
-      const symbol =
-        name.type === "builtIn" ? undefined : this.references.get(name);
-      return symbol === undefined ? [] : [symbol];
-    });
-    const undeclared = errors.filter(
-      (symbol) => !declared.some((other) => sameSymbol(other, symbol)),
-    );
+    const undeclared = errors.filter((symbol) => !includes(listed, symbol));
     if (undeclared.length > 0) {
       this.report(
         error(
           "undeclared-error",
-          `${action.name.value} can't pass ${undeclared.map((symbol) => symbol.name).join(" or ")}: list ${undeclared.length === 1 ? "it" : "them"} in its \`passes\` clause.`,
+          `${action.name.value} can't pass ${undeclared.map((symbol) => symbol.name).join(" or ")}: list ${undeclared.length === 1 ? "it" : "them"} in its \`raises\` clause.`,
           argument.position,
         ),
       );
@@ -1354,7 +1388,7 @@ class TypeChecker {
       this.report(
         error(
           "unhandled-result",
-          `${held.name.value} may hold ${what}, which is never handled. Check it with \`instanceOf\`, \`pass\` it, \`ignore\` it, or use it.`,
+          `${held.name.value} may hold ${what}, which is never handled. Check it with \`instanceOf\`, \`pass\` it, \`ignore\` it, or list it in \`raises\` and use it.`,
           held.name.position,
         ),
       );
@@ -1372,32 +1406,6 @@ class TypeChecker {
     if (held !== undefined) {
       held.handled = true;
     }
-  }
-
-  private containsUsedResult(expression: Expression): boolean {
-    let found = false;
-    const walk = (node: unknown): void => {
-      if (found || typeof node !== "object" || node === null) {
-        return;
-      }
-      if (Array.isArray(node)) {
-        for (const child of node) {
-          walk(child);
-        }
-        return;
-      }
-      if (this.usedResults.has(node as Expression)) {
-        found = true;
-        return;
-      }
-      for (const [key, value] of Object.entries(node)) {
-        if (key !== "position") {
-          walk(value);
-        }
-      }
-    };
-    walk(expression);
-    return found;
   }
 
   // ----- Checks on values -----
@@ -1501,16 +1509,20 @@ class TypeChecker {
   // ----- Expressions -----
 
   /**
-   * An expression's type when its value is used. A result that may hold an error is used
-   * unchecked, which panics if it holds one, and gives its value (docs/adr/0023-error-handling.md).
+   * An expression's type when its value is used. Using a result that may hold an error gives its
+   * value. If it holds an error, that ends the action, which must list the error, or panics if the
+   * program ignored it (docs/adr/0023-error-handling.md).
    */
   private value(expression: Expression, facts: Facts): Typed {
     const typed = this.expression(expression, facts);
     if (typed.type.kind !== "result") {
       return typed;
     }
-    this.usedResults.add(expression);
-    this.shared.unwrapped.add(expression);
+    const ignored = this.ignoring || typed.type.ignored === true;
+    this.shared.unwrapped.set(expression, { ignored: ignored || this.lenient });
+    if (this.ignoring) {
+      this.ignoredUses += 1;
+    }
     this.markHandled(expression);
     if (typed.type.value.kind === "void") {
       this.report(
@@ -1522,7 +1534,56 @@ class TypeChecker {
       );
       return { type: UNCHECKED };
     }
+    if (!ignored && !this.lenient) {
+      this.requireListed(typed.type, expression.position);
+    }
     return { type: typed.type.value };
+  }
+
+  /** The errors in the action's `raises` clause, or `all` for `raises @all`. There are none outside an action. */
+  private listedErrors(): readonly ModuleSymbol[] | "all" {
+    const raises = this.action?.raises ?? [];
+    const listed: ModuleSymbol[] = [];
+    for (const name of raises) {
+      if (name.type === "builtIn") {
+        return "all";
+      }
+      const symbol = this.references.get(name);
+      if (symbol !== undefined) {
+        listed.push(symbol);
+      }
+    }
+    return listed;
+  }
+
+  /** Report an unchecked result that is used, but may hold an error the action doesn't list. */
+  private requireListed(
+    type: Extract<Type, { kind: "result" }>,
+    position: Position,
+  ): void {
+    const listed = this.listedErrors();
+    if (listed === "all") {
+      return;
+    }
+    const unlisted = type.errors.filter((symbol) => !includes(listed, symbol));
+    if (unlisted.length === 0 && !type.anyError) {
+      return;
+    }
+    const names = type.anyError
+      ? "any error"
+      : unlisted.map((symbol) => symbol.name).join(" or ");
+    const list = type.anyError
+      ? "`@all`"
+      : unlisted.map((symbol) => symbol.name).join(" and ");
+    this.report(
+      error(
+        "unchecked-result",
+        this.action === undefined
+          ? `This may hold ${names}, which can't be left to a caller here. Put \`ignore\` before it if it can't happen.`
+          : `This may hold ${names}, which ${this.action.name.value} doesn't handle. Check it with \`instanceOf\` first, list ${list} in \`raises\` to leave it to the caller, or \`ignore\` it.`,
+        position,
+      ),
+    );
   }
 
   /** An expression's type, without using a result it may give. */
@@ -2232,6 +2293,8 @@ class TypeChecker {
 
   /** Whether the expression being checked is under `ignore`. */
   private ignoring = false;
+  /** How many results have been used inside the operand of an `ignore`, which covers them. */
+  private ignoredUses = 0;
 
   /** Pair each argument with the parameter it is for, with the short forms of docs/adr/0020-action-parameters.md. */
   private matchArguments(
@@ -2266,13 +2329,17 @@ class TypeChecker {
     facts: Facts,
   ): Type {
     if (expression.operator === "ignore") {
-      // `ignore` marks a potential error as not handled on purpose, but doesn't use the value.
-      const ignoring = this.ignoring;
+      // `ignore` covers its operand's result, and every result used inside the operand.
+      const { ignoring, ignoredUses } = this;
       this.ignoring = true;
       const operand = this.expression(expression.argument, facts).type;
       this.ignoring = ignoring;
       this.markHandled(expression.argument);
-      if (operand.kind !== "result" && operand.kind !== "unchecked") {
+      if (
+        operand.kind !== "result" &&
+        operand.kind !== "unchecked" &&
+        this.ignoredUses === ignoredUses
+      ) {
         this.report(
           error(
             "nothing-to-ignore",
@@ -2281,7 +2348,7 @@ class TypeChecker {
           ),
         );
       }
-      return operand;
+      return asIgnored(operand);
     }
     const operand = this.value(expression.argument, facts).type;
     switch (expression.operator) {
@@ -2732,10 +2799,12 @@ class TypeChecker {
         if (key === undefined || truth) {
           return NO_FACTS;
         }
-        const type =
+        const found =
           key === "@error"
             ? this.typeOfKeyOrBuiltIn(key, condition.argument, facts)
             : this.typeOfKey(key, facts);
+        // `isEmpty` uses a result, so the code after it only runs when the result holds a value.
+        const type = found.kind === "result" ? found.value : found;
         return type.kind === "optional"
           ? new Map([[key, type.inner]])
           : NO_FACTS;
@@ -2849,7 +2918,10 @@ class TypeChecker {
       }
       const symbol = target.symbol;
       const left = errors.filter((other) => !sameSymbol(other, symbol));
-      return new Map([[key, result(current.value, left, anyError)]]);
+      const rest = result(current.value, left, anyError);
+      return new Map([
+        [key, current.ignored === true ? asIgnored(rest) : rest],
+      ]);
     }
 
     if (!truth) {
@@ -2869,6 +2941,13 @@ class TypeChecker {
     return undefined;
   }
 }
+
+/** Whether an action that lists `listed` lists `symbol`. */
+const includes = (
+  listed: readonly ModuleSymbol[] | "all",
+  symbol: ModuleSymbol,
+): boolean =>
+  listed === "all" || listed.some((other) => sameSymbol(other, symbol));
 
 type Parameter = ActionDeclaration["parameters"][number];
 

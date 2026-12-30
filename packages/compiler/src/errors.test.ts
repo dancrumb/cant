@@ -27,7 +27,7 @@ const DECLARATIONS = [
   '    native "./save.js"',
 ];
 
-test('accepts results that are checked, passed, ignored or used', () => {
+test('accepts results that are checked, passed, ignored or deferred', () => {
   assert.deepEqual(
     problems(
       ...DECLARATIONS,
@@ -39,10 +39,10 @@ test('accepts results that are checked, passed, ignored or used', () => {
       '        if result instanceOf AccountLocked',
       '            return "Locked after ${result.data.attempts} attempts"',
       '        return "Welcome, ${result.name}"',
-      'action Passes(email: TEXT): User passes UserNotFound, AccountLocked',
+      'action Passes(email: TEXT): User raises UserNotFound, AccountLocked',
       '    body',
       '        pass FindUser(email)',
-      'action Uses(email: TEXT): TEXT',
+      'action Uses(email: TEXT): TEXT raises UserNotFound, AccountLocked',
       '    body',
       '        name := FindUser(email).name',
       '        Save(user := { name := name })',
@@ -76,23 +76,137 @@ test('reports results that are never handled, or only partly', () => {
   );
 });
 
-test("reports a return of an unchecked result, but not of a used one's value", () => {
+test('lets an unchecked result be used only when its errors are listed or ignored', () => {
   assert.deepEqual(
     problems(
       ...DECLARATIONS,
-      'action A(email: TEXT): User passes UserNotFound, AccountLocked',
+      'action A(email: TEXT): User raises UserNotFound, AccountLocked',
       '    body',
       '        result := FindUser(email)',
       '        return result',
-      'action B(email: TEXT): TEXT',
+      'action B(email: TEXT): TEXT raises @all',
       '    body',
       '        return FindUser(email).name',
-      'action C(email: TEXT): TEXT',
+      // Only one of the errors is listed.
+      'action C(email: TEXT): TEXT raises UserNotFound',
       '    body',
       '        name := FindUser(email).name',
       '        return name',
+      // Checking for the other leaves only the one that is.
+      'action D(email: TEXT): TEXT raises UserNotFound',
+      '    body',
+      '        user := FindUser(email)',
+      '        if user instanceOf AccountLocked',
+      '            return "locked"',
+      '        return user.name',
+      'action E(email: TEXT): TEXT',
+      '    body',
+      '        user := FindUser(email)',
+      '        return "${user.name}"',
+      // `raises @all` is only covered by `raises @all`.
+      'action F(email: TEXT): TEXT raises UserNotFound, AccountLocked',
+      '    body',
+      '        return B(email)',
     ),
-    ['return-unchecked 19:16', 'return-unchecked 22:16'],
+    ['unchecked-result 25:17', 'unchecked-result 36:19', 'unchecked-result 39:16'],
+  );
+});
+
+test('lets an ignored result be used', () => {
+  assert.deepEqual(
+    problems(
+      ...DECLARATIONS,
+      'action A(email: TEXT): User',
+      '    body',
+      '        user := ignore FindUser(email)',
+      '        return user',
+      // `ignore` covers what is used inside its operand.
+      'action B(email: TEXT): TEXT',
+      '    body',
+      '        return ignore FindUser(email).name',
+      // On its own line, it covers the rest of its block, but not what is before or outside it.
+      'action C(email: TEXT, flag: BOOLEAN): TEXT',
+      '    body',
+      '        user := FindUser(email)',
+      '        if flag',
+      '            ignore user',
+      '            return user.name',
+      '        return user.name',
+      // It binds more tightly than a binary operator.
+      'action D(a: NUMBER, b: NUMBER): NUMBER',
+      '    body',
+      '        return ignore (a / b)',
+      'action E(a: NUMBER, b: NUMBER): NUMBER',
+      '    body',
+      '        return ignore a / b',
+      // Checking an ignored result leaves the rest ignored.
+      'action F(email: TEXT): TEXT',
+      '    body',
+      '        user := ignore FindUser(email)',
+      '        if user instanceOf UserNotFound',
+      '            return "none"',
+      '        return user.name',
+    ),
+    ['unchecked-result 29:16', 'nothing-to-ignore 35:23', 'unchecked-result 35:16'],
+  );
+});
+
+test('narrows through each else if whose branches leave', () => {
+  assert.deepEqual(
+    problems(
+      ...DECLARATIONS,
+      'action A(email: TEXT): TEXT',
+      '    body',
+      '        user := FindUser(email)',
+      '        if user instanceOf UserNotFound',
+      '            return "none"',
+      '        else if user instanceOf AccountLocked',
+      '            return "locked"',
+      '        return user.name',
+      // The second branch doesn't leave, so the error it checks for is still possible.
+      'action B(email: TEXT): TEXT',
+      '    body',
+      '        user := FindUser(email)',
+      '        if user instanceOf UserNotFound',
+      '            return "none"',
+      '        else if user instanceOf AccountLocked',
+      '            other := 1',
+      '        return user.name',
+    ),
+    ['unchecked-result 31:16'],
+  );
+});
+
+test('narrows an optional result that isEmpty has used', () => {
+  assert.deepEqual(
+    problems(
+      'import IO',
+      'action A(): TEXT raises IO::StreamError',
+      '    body',
+      '        line := IO::readline()',
+      '        if isEmpty line',
+      '            return "nothing"',
+      '        return line',
+    ),
+    [],
+  );
+});
+
+test("can't defer an error outside an action", () => {
+  assert.deepEqual(
+    problems(
+      ...DECLARATIONS,
+      'action Greet(name: TEXT): VOID raises @all',
+      '    body',
+      '        return',
+      'trigger Greet on Start',
+      '    arguments',
+      '        name := FindUser("ada").name',
+      'trigger Greet on Start',
+      '    arguments',
+      '        name := ignore FindUser("ada").name',
+    ),
+    ['unchecked-result 21:17'],
   );
 });
 
@@ -100,7 +214,7 @@ test('checks raise: that the error is declared, and its data', () => {
   assert.deepEqual(
     problems(
       ...DECLARATIONS,
-      'action Charge(): VOID raises PaymentDeclined, UserNotFound passes AccountLocked',
+      'action Charge(): VOID raises PaymentDeclined, UserNotFound',
       '    body',
       '        if true',
       '            raise PaymentDeclined(reason := "Card expired")',
@@ -131,19 +245,19 @@ test('checks pass: only declared errors, and only errors or results', () => {
   assert.deepEqual(
     problems(
       ...DECLARATIONS,
-      'action A(email: TEXT): User passes UserNotFound',
+      'action A(email: TEXT): User raises UserNotFound',
       '    body',
       '        pass FindUser(email)',
-      'action B(email: TEXT): User passes @all',
+      'action B(email: TEXT): User raises @all',
       '    body',
       '        pass FindUser(email)',
-      'action C(email: TEXT): User passes UserNotFound',
+      'action C(email: TEXT): User raises UserNotFound',
       '    body',
       '        pass email',
-      'action D(email: TEXT): TEXT passes UserNotFound, AccountLocked',
+      'action D(email: TEXT): TEXT raises UserNotFound, AccountLocked',
       '    body',
       '        pass FindUser(email)',
-      'action E(email: TEXT): User passes UserNotFound',
+      'action E(email: TEXT): User raises UserNotFound',
       '    body',
       '        result := FindUser(email)',
       '        if result instanceOf UserNotFound',
@@ -156,20 +270,20 @@ test('checks pass: only declared errors, and only errors or results', () => {
   );
 });
 
-test('checks error clauses', () => {
+test('checks raises clauses', () => {
   assert.deepEqual(
     problems(
       ...DECLARATIONS,
-      'action A(): VOID raises UserNotFound passes UserNotFound',
+      'action A(): VOID raises UserNotFound, UserNotFound',
       '    body',
       '        return',
-      'action B(): VOID passes @all, @all',
+      'action B(): VOID raises @all, @all',
       '    body',
       '        return',
-      'action C(): VOID passes UserNotFound',
+      'action C(): VOID raises @all',
       '    native "./c.js"',
     ),
-    ['duplicate-error 16:45', 'duplicate-error 19:31', 'native-passes 22:25'],
+    ['duplicate-error 16:39', 'duplicate-error 19:31', 'native-all 22:25'],
   );
 });
 
@@ -199,7 +313,7 @@ test('checks division and modulo, with constant divisors', () => {
       '        b := n % 3',
       '        return 7 % 3',
     ),
-    ['return-unchecked 14:16', 'division-by-zero 17:21', 'fractional-modulo 20:14', 'unhandled-result 21:9'],
+    ['unchecked-result 14:16', 'division-by-zero 17:21', 'fractional-modulo 20:14', 'unhandled-result 21:9'],
   );
 });
 

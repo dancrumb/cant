@@ -107,7 +107,6 @@ test('parses the hello world example', () => {
         returnType: { type: 'voidType' },
         optional: false,
         raises: [],
-        passes: [],
         children: [
           statement(
             call(member(qualified('IO', 'stdout'), 'write'), argument(string('Hello World!'))),
@@ -168,7 +167,6 @@ test('skips comments on their own lines and at the ends of lines', () => {
       returnType: { type: 'voidType' },
       optional: false,
       raises: [],
-      passes: [],
       children: [statement(call(identifier('f')))],
     },
   ]);
@@ -185,7 +183,6 @@ test('allows a block that holds only comments', () => {
         returnType: { type: 'voidType' },
         optional: false,
         raises: [],
-        passes: [],
         children: [],
       },
       { type: 'trigger', action: identifier('A'), source: identifier('Start') },
@@ -238,7 +235,6 @@ test('parses action signatures', () => {
     returnType: qualified('accounts', 'Greeting'),
     optional: true,
     raises: [],
-    passes: [],
     children: [],
   });
 });
@@ -254,22 +250,15 @@ test('rejects VOID? as a return type', () => {
   assert.throws(() => parse('action A(): VOID?\n  body\n    f()'), ParseError);
 });
 
-test('parses raises and passes clauses, in either order', () => {
-  const clauses = (signature: string) => {
-    const { raises, passes } = parseAction(`action ${signature}\n  body\n    f()`);
-    return withoutPositions({ raises, passes });
-  };
+test('parses a raises clause', () => {
+  const raises = (signature: string) => withoutPositions(parseAction(`action ${signature}\n  body\n    f()`).raises);
 
-  assert.deepEqual(clauses('A(): User raises UserNotFound, billing::Declined'), {
-    raises: [identifier('UserNotFound'), qualified('billing', 'Declined')],
-    passes: [],
-  });
-  assert.deepEqual(clauses('A(): User passes @all, Locked raises NotFound'), {
-    raises: [identifier('NotFound')],
-    passes: [builtIn('all'), identifier('Locked')],
-  });
+  assert.deepEqual(raises('A(): User'), []);
+  assert.deepEqual(raises('A(): User raises UserNotFound, billing::Declined'), [identifier('UserNotFound'), qualified('billing', 'Declined')]);
+  assert.deepEqual(raises('A(): User raises @all, Locked'), [builtIn('all'), identifier('Locked')]);
   assert.throws(() => parse('action A(): VOID raises X raises Y\n  body\n    f()'), ParseError);
-  assert.throws(() => parse('action A(): VOID raises @all\n  body\n    f()'), ParseError);
+  assert.throws(() => parse('action A(): VOID passes X\n  body\n    f()'), ParseError);
+  assert.throws(() => parse('action A(): VOID raises @now\n  body\n    f()'), ParseError);
 });
 
 test('requires an action to have an indented body', () => {
@@ -840,7 +829,6 @@ test('parses native actions', () => {
         returnType: identifier('Receipt'),
         optional: false,
         raises: [identifier('PaymentDeclined')],
-        passes: [],
         native: string('./payments.js'),
         children: [],
       },

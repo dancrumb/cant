@@ -29,11 +29,13 @@ action MainLoop(): NUMBER
     body
         while true
             // We know the range is fine here, so we just ignore InvalidRange
-            target := Math::randomWhole(low := 1, high := MAX_NUMBER)
+            target := ignore Math::randomWhole(low := 1, high := MAX_NUMBER)
             while true
 ```
 
-`Math::randomWhole` can give an `InvalidRange` error, when there is no whole number from `low` to `high`. There is always a whole number from 1 to 100, so we don't check for it, and just use `target` as a `NUMBER`. If we were wrong, the program would panic, which means it stops with a message.
+`Math::randomWhole` can give an `InvalidRange` error, when there is no whole number from `low` to `high`. Cant won't let us use `target` until we've said what to do about that. There is always a whole number from 1 to 100, so we use `ignore`, which says that we don't expect the error. If we were wrong, the program would panic, which means it stops with a message.
+
+We could also have checked for the error, as we do below, or left it to whatever runs `MainLoop`, by adding `raises InvalidRange` after its return type.
 
 `target` can't be given another value during a game, because every identifier in Cant is a constant. Each pass of the outer loop makes a new `target`, which is how each game gets its own number.
 
@@ -108,13 +110,7 @@ With both errors ruled out, `guess` is a `NUMBER`, and we can compare it with `t
 
 A wrong guess uses `continue` to go around again. A right one uses `break`, which ends the inner loop, but not the outer one. So the outer loop starts its next pass, with a new number to guess.
 
-The `Action` finishes with one more `return`
-
-```cant
-        return 0
-```
-
-The program never gets here, because nothing breaks out of the outer loop: the only ways to stop playing are the `return`s inside it. Cant can tell, so you could leave this line out.
+Nothing breaks out of the outer loop, so the only ways to stop playing are the `return`s inside it. Cant can tell, so we don't need another `return` at the end of the `Action`.
 
 ## Exit codes
 

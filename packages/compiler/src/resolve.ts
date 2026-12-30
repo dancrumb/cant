@@ -66,7 +66,7 @@ export type References = Map<Name, ModuleSymbol>;
  * report any that can't be found, or that name the wrong kind of thing:
  *
  * - the types of parameters, return values, fields and constants, and the types in `instanceOf`;
- * - the errors in `raises` and `passes` clauses, and in `raise` statements;
+ * - the errors in `raises` clauses, and in `raise` statements;
  * - the named `data` model of an error, and the models in an entity's `models` block;
  * - the entities at each end of a relation, and in `@subject is <type>`;
  * - the action each trigger runs.
@@ -126,7 +126,7 @@ return;
       report(
         error(
           'error-as-type',
-          `${describeName(name)} is an error, so it can't be the type of a value. An error only reaches a caller through an action's \`raises\` or \`passes\` clause.`,
+          `${describeName(name)} is an error, so it can't be the type of a value. An error only reaches a caller through an action's \`raises\` clause.`,
           name.position,
         ),
       );
@@ -266,9 +266,6 @@ resolveType(parameter.bound, namespace);
 resolveType(declaration.returnType, namespace);
 }
         for (const name of declaration.raises) {
-resolve(name, namespace, 'error');
-}
-        for (const name of declaration.passes) {
 if (name.type !== 'builtIn') {
 resolve(name, namespace, 'error');
 }

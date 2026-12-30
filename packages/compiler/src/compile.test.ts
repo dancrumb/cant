@@ -51,7 +51,7 @@ test('names modules from the root, keeps only the entry module\'s triggers, and 
       'trigger Unused on Start',
     ],
   });
-  assert.equal(program.format, 1);
+  assert.equal(program.format, 2);
   assert.equal(program.entry, 'main.cant');
   assert.deepEqual(program.actions['lib/greet.cant#Greet']?.implementation, { kind: 'native', module: 'lib/native/greet.js' });
   assert.deepEqual(program.actions['cant::IO#write']?.implementation, { kind: 'standard' });
@@ -127,7 +127,7 @@ test('makes what types decide explicit: objects of models, enum values and unwra
       '    native "./find.js"',
       'action Save(customer: Customer, status: Status, tags: {TEXT}, scores: [NUMBER]): VOID',
       '    native "./save.js"',
-      'action A(code: TEXT): VOID raises Errors::InvalidEnumValue',
+      'action A(code: TEXT): VOID raises Errors::InvalidEnumValue, NotFound',
       '    body',
       '        Save(customer := { name := "Ada" }, status := "open", tags := { a := "x" }, scores := [])',
       '        Save(customer := Find("Ada"), status := code, tags := { a := "x" }, scores := [])',
@@ -146,7 +146,7 @@ test('makes what types decide explicit: objects of models, enum values and unwra
     { type: 'array', element: { kind: 'base', name: 'NUMBER' }, elements: [] },
   ]);
   assert.deepEqual(second?.expression.arguments.slice(0, 2), [
-    { type: 'unwrap', value: { type: 'call', action: 'main.cant#Find', arguments: [{ type: 'value', value: { kind: 'text', value: 'Ada' } }] } },
+    { type: 'unwrap', value: { type: 'call', action: 'main.cant#Find', arguments: [{ type: 'value', value: { kind: 'text', value: 'Ada' } }] }, ignored: false },
     { type: 'toEnum', enum: { kind: 'named', symbol: 'main.cant#Status' }, value: { type: 'local', slot: 0 } },
   ]);
 });
@@ -180,7 +180,7 @@ test('compiles statements: raise, pass, if, while, assignment and delete', () =>
       'error Lost',
       'action Find(name: TEXT): Customer raises Lost',
       '    native "./find.js"',
-      'action A(customer: Customer, flag: BOOLEAN): Customer raises Missing passes Lost',
+      'action A(customer: Customer, flag: BOOLEAN): Customer raises Missing, Lost',
       '    body',
       '        if flag',
       '            raise Missing(name := "x")',
@@ -216,6 +216,49 @@ test('compiles statements: raise, pass, if, while, assignment and delete', () =>
     { type: 'delete', target: { type: 'member', object: { type: 'local', slot: 0 }, name: 'nickname' }, ignored: false },
     { type: 'return', value: { type: 'local', slot: 0 } },
   ]);
+});
+
+test('says which errors end the action, and which are ignored', () => {
+  const { program } = compiled({
+    '/app/main.cant': [
+      'error Lost',
+      'error Late',
+      'action Find(): TEXT raises Lost, Late',
+      '    native "./find.js"',
+      'action A(): TEXT raises Lost, Late',
+      '    body',
+      '        Find()',
+      '        ignore Find()',
+      '        return Find()',
+      'action B(): TEXT raises Late',
+      '    body',
+      '        Find()',
+      '        found := ignore Find()',
+      '        return found',
+      'action C(): VOID',
+      '    body',
+      '        Find()',
+      'action D(): VOID raises @all',
+      '    body',
+      '        Find()',
+    ],
+  });
+  const find = { type: 'call', action: 'main.cant#Find', arguments: [] };
+  const ignored = { type: 'unary', operator: 'ignore', argument: find };
+  assert.deepEqual(body(program, 'main.cant#A'), [
+    { type: 'expression', expression: find, defers: ['main.cant#Lost', 'main.cant#Late'] },
+    { type: 'expression', expression: ignored },
+    { type: 'return', value: { type: 'unwrap', value: find, ignored: false } },
+  ]);
+  assert.deepEqual(body(program, 'main.cant#B'), [
+    { type: 'expression', expression: find, defers: ['main.cant#Late'] },
+    { type: 'let', slot: 0, value: ignored },
+    { type: 'return', value: { type: 'unwrap', value: { type: 'local', slot: 0 }, ignored: true } },
+  ]);
+  assert.deepEqual(body(program, 'main.cant#C'), [{ type: 'expression', expression: find }]);
+  assert.deepEqual(body(program, 'main.cant#D'), [{ type: 'expression', expression: find, defers: 'all' }]);
+  assert.deepEqual(program.actions['main.cant#A']?.raises, ['main.cant#Lost', 'main.cant#Late']);
+  assert.equal(program.actions['main.cant#D']?.raises, 'all');
 });
 
 test('holds constants as values, as the type they declare, with their defaults', () => {

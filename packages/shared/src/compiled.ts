@@ -21,7 +21,7 @@ export interface CompiledProgram {
 }
 
 /** The version of the compiled program's structure, which the interpreter checks. */
-export const COMPILED_FORMAT = 1;
+export const COMPILED_FORMAT = 2;
 
 /** The source of each module, kept apart from the compiled program (docs/adr/0039-compiled-programs.md). */
 export interface SourceMap {
@@ -149,8 +149,8 @@ export interface CompiledAction {
   returns: CompiledTypeRef | { kind: 'void' };
   /** Whether the return type is marked `?`. */
   optional: boolean;
-  raises: SymbolId[];
-  passes: SymbolId[] | 'all';
+  /** Every error its callers might get, or `all` for `raises @all`. */
+  raises: SymbolId[] | 'all';
   /** The order to work out defaults in, as indexes into `parameters`. */
   defaultOrder: number[];
   implementation:
@@ -212,7 +212,11 @@ export type CompiledExpression = At &
     /** Check a value against an enum's values, raising InvalidEnumValue if it isn't one. */
     | { type: 'toEnum'; enum: CompiledTypeRef; value: CompiledExpression }
     /** Use the value of a result that may hold an error, panicking if it does. */
-    | { type: 'unwrap'; value: CompiledExpression }
+    /**
+     * Use a result that may hold an error. If it does, the action ends with the error, or, when it
+     * is `ignored`, the program panics (docs/adr/0023-error-handling.md).
+     */
+    | { type: 'unwrap'; value: CompiledExpression; ignored: boolean }
     | { type: 'member'; object: CompiledExpression; name: string }
     | { type: 'index'; object: CompiledExpression; index: CompiledExpression }
     | { type: 'call'; action: SymbolId; arguments: (CompiledExpression | OmittedArgument)[] }
@@ -232,7 +236,8 @@ export type CompiledTarget = Extract<CompiledExpression, { type: 'member' | 'ind
 
 export type CompiledStatement = At &
   (
-    | { type: 'expression'; expression: CompiledExpression }
+    /** `defers` holds the errors that end the action if the expression gives one; it ignores any others. */
+    | { type: 'expression'; expression: CompiledExpression; defers?: SymbolId[] | 'all' }
     /** Give a local its value. */
     | { type: 'let'; slot: number; value: CompiledExpression }
     /** `ignored` when the statement is under `ignore`, so the errors it can raise are ignored. */

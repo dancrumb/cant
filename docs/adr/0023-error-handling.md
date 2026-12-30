@@ -249,6 +249,17 @@ action Welcome(email: TEXT): TEXT raises AccountLocked
         return "Welcome, ${user.name}"   // valid: only AccountLocked is left, and it is listed
 ```
 
+- **Optional values.** `isEmpty` uses its operand, so once it has checked a result whose value type is an optional, the errors have been dealt with, and the check narrows the identifier as it does for any optional:
+
+```cant
+action ReadName(): TEXT raises IO::StreamError
+    body
+        name := IO::readline()     // a TEXT?, or a StreamError
+        if isEmpty name            // if name holds StreamError, ReadName ends here with it
+            return "Nobody"
+        return name                // valid: name is narrowed to TEXT
+```
+
 - **Returning a result.** `return` uses its value like any other expression, so a result can be returned without checking it when every error it may hold is listed or ignored, as can an expression that uses one, such as `return FindUser(email).name`.
 - **A call on its own line.** A call whose result is not assigned or used defers the errors that the action lists, and ignores any others (see Ignoring an error). So an action that lists an error never loses it by accident, and one that returns `VOID` can have its errors deferred. `ignore` before the call ignores them all:
 

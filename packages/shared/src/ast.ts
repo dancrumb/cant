@@ -537,7 +537,7 @@ export interface Parameter extends Node {
 }
 
 /**
- * An action, `action Name(parameters): ReturnType? raises A passes B` with an indented `body`
+ * An action, `action Name(parameters): ReturnType? raises A, B` with an indented `body`
  * block, whose statements are held in `children`, or a `native` line naming the module that
  * implements it (docs/adr/0036-native-modules.md), in which case `children` is empty.
  */
@@ -553,10 +553,8 @@ export interface ActionDeclaration extends Parent {
   returnType: TypeRef | VoidType;
   /** Whether the return type is followed by `?`, so the action may return `NOTHING`. */
   optional: boolean;
-  /** The errors in the `raises` clause (docs/adr/0023-error-handling.md). */
-  raises: Name[];
-  /** The errors in the `passes` clause, which can include `@all`. */
-  passes: (Name | BuiltIn)[];
+  /** The errors in the `raises` clause, which can include `@all` (docs/adr/0023-error-handling.md). */
+  raises: (Name | BuiltIn)[];
   /** The module named by a `native` line, for an action implemented in TypeScript. */
   native?: StringLiteral;
   children: Statement[];

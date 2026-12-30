@@ -161,15 +161,14 @@ ActionSignature
   = name:Identifier typeParameters:(_ "<" _ @TypeParameterList _ ">")?
     _ "(" _ parameters:ParameterList? _ ")" _ ":" _ returnType:ReturnType
     optional:(_ @"?")? &{ return !(returnType.type === 'voidType' && optional !== null); }
-    clauses:ErrorClauses? {
+    raises:RaisesClause? {
       return {
         name,
         ...(typeParameters !== null && { typeParameters }),
         parameters: parameters ?? [],
         returnType,
         optional: optional !== null,
-        raises: clauses?.raises ?? [],
-        passes: clauses?.passes ?? [],
+        raises: raises ?? [],
       };
     }
 
@@ -204,26 +203,11 @@ Parameter
 DefaultValue
   = _ ":=" _ @Expression
 
-// `raises` and `passes`, in either order, each at most once (docs/adr/0023-error-handling.md).
-ErrorClauses
-  = __ first:ErrorClause second:(__ @ErrorClause)?
-    &{ return second === null || second.kind !== first.kind; } {
-      const clauses = { raises: [], passes: [] };
-      for (const clause of [first, second]) if (clause) clauses[clause.kind] = clause.names;
-      return clauses;
-    }
+// Every error the action's callers might get (docs/adr/0023-error-handling.md).
+RaisesClause
+  = __ RaisesKeyword __ head:RaisedError tail:(_ "," _ @RaisedError)* { return [head, ...tail]; }
 
-ErrorClause
-  = RaisesKeyword __ names:NameList { return { kind: 'raises', names }; }
-  / PassesKeyword __ names:PassedErrorList { return { kind: 'passes', names }; }
-
-NameList
-  = head:Name tail:(_ "," _ @Name)* { return [head, ...tail]; }
-
-PassedErrorList
-  = head:PassedError tail:(_ "," _ @PassedError)* { return [head, ...tail]; }
-
-PassedError
+RaisedError
   = AllBuiltIn
   / Name
 
@@ -1032,7 +1016,6 @@ IgnoreKeyword      = "ignore"      !IdentifierPart
 IntoKeyword        = "into"        !IdentifierPart  // in an import
 AsKeyword          = "as"          !IdentifierPart  // in an import, a re-export and an entity's expose block
 RaisesKeyword      = "raises"      !IdentifierPart  // in an action's signature
-PassesKeyword      = "passes"      !IdentifierPart  // in an action's signature
 WithKeyword        = "with"        !IdentifierPart  // in a raise statement and a membership line
 DataKeyword        = "data"        !IdentifierPart  // in an error declaration
 AuthKeyword        = "auth"        !IdentifierPart  // in a trigger's block

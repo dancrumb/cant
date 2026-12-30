@@ -287,7 +287,7 @@ markKeyword(token);
     }
 
     if (first.column === 1) {
-      // 0023: `raises` and `passes` after an action's parameter list.
+      // 0023: `raises` after an action's parameter list.
       if (declaration === 'action') {
         let depth = 0;
         let closed = false;
@@ -301,7 +301,7 @@ depth += 1;
 closed = true;
 }
           }
-          if (closed && depth === 0 && isWord(token, 'raises', 'passes')) {
+          if (closed && depth === 0 && isWord(token, 'raises')) {
 markKeyword(token);
 }
         }

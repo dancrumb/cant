@@ -40,7 +40,7 @@ Its TypeScript types are declared in `@dancrumb/cant-shared` ([ADR 0002](0002-sh
 ```ts
 interface CompiledProgram {
   /** The version of this structure. */
-  format: 1;
+  format: 2;
   /** Identifies this build, so that its source map can be matched with it. */
   build: string;
   /** The entry module. */
@@ -258,6 +258,7 @@ An action's body, defaults, trigger arguments, `auth` rules and assertions are h
   - `copyToMap`, which makes a new map from the fields of an object of a named model, where one is given for a `{UNKNOWN}` ([ADR 0027](0027-object-shapes.md));
   - `toEnum`, which checks a value against an enum's values, where a value of its value type is given for an enum ([ADR 0013](0013-enums.md));
   - `unwrap`, where the value of a result that may hold an error is used without being checked. If it holds one, the action ends with that error, or, if the node is marked `ignored`, the program panics ([ADR 0023](0023-error-handling.md));
+  - the errors that a call on its own line defers, which end the action if the call gives one ([ADR 0023](0023-error-handling.md));
   - the element type of each array, map and set value, so an empty collection has the type it was given ([ADR 0021](0021-collections.md), [ADR 0033](0033-unknown-type.md)).
 - **Positions are kept.** Every statement and expression keeps its `SourcePosition`, so the interpreter can say where a panic, a failed assertion or a boundary failure happened.
 
@@ -273,7 +274,7 @@ Alongside a compiled program, the compiler produces a **source map**, which hold
 
 ```ts
 interface SourceMap {
-  format: 1;
+  format: 2;
   /** The build of the compiled program this source map belongs to. */
   build: string;
   /** Each module's source, by its module ID. */
