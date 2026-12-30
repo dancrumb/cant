@@ -1,0 +1,138 @@
+---
+title: "Optional values"
+description: "How Cant handles values that might be missing, and how to check for them."
+---
+
+Cant has no null. A plain `NUMBER` is always a number. When a value might be missing, its type has a `?` after it, as in `NUMBER?`, and you have to deal with that before you use it.
+
+For example, an empty array has no largest number, so `Math::max` returns `NUMBER?`:
+
+```cant Doesn't compile
+largest := Math::max([3, 9, 4])
+IO::write("${largest + 1}\n")
+```
+
+The compiler tells you what to do about it:
+
+```text wrap
+error: This is NUMBER?, which might be NOTHING. Check it with `isEmpty` first, or give a fallback with `orElse`.
+```
+
+## Give a fallback with `orElse`
+
+```cant
+largest := Math::max([3, 9, 4]) orElse 0
+IO::write("${largest + 1}\n")
+```
+
+```text Output
+10
+```
+
+`largest` is now a plain `NUMBER`. You can chain `orElse` to try several optional values in turn.
+
+`orElse` binds more tightly than arithmetic, so `a orElse 0 + 1` means `(a orElse 0) + 1`.
+
+## Check with `isEmpty`
+
+Use `isEmpty` when a missing value needs different handling:
+
+```cant
+largest := Math::max([3, 9, 4])
+if isEmpty largest
+    IO::write("No numbers\n")
+else
+    IO::write("The largest is ${largest}\n")
+```
+
+```text Output
+The largest is 9
+```
+
+In the `else` branch, Cant knows that `largest` has a value, so its type there is `NUMBER`. This is called narrowing.
+
+Narrowing also works after an early `return`, which keeps the rest of the action free of nesting:
+
+```cant largest.cant
+import IO
+import Math
+
+action ShowLargest(numbers: [NUMBER]): VOID
+    body
+        largest := Math::max(numbers)
+        if isEmpty largest
+            return
+        IO::write("The largest is ${largest}\n")
+
+trigger ShowLargest on Start
+    arguments
+        numbers := [3, 9, 4]
+```
+
+```text Output
+The largest is 9
+```
+
+Only names are narrowed. If you check `isEmpty Math::max(numbers)` directly, there's nothing to narrow, so give the result a name first.
+
+## Return an optional value
+
+Put `?` after the return type, and return `NOTHING` when there's no value:
+
+```cant initial.cant
+import IO
+import Text
+
+action Initial(name: TEXT): TEXT?
+    body
+        trimmed := Text::trim(name)
+        if trimmed == ""
+            return NOTHING
+        return Text::charAt(text := trimmed, index := 0)
+
+action Main(): VOID
+    body
+        IO::write("${Initial("Ada") orElse "?"}\n")
+        IO::write("${Initial("  ") orElse "?"}\n")
+
+trigger Main on Start
+```
+
+```text Output
+A
+?
+```
+
+`return` is the only place you can write `NOTHING`. You can't compare with it, so `x == NOTHING` is an error. Use `isEmpty x`.
+
+## Take an optional parameter
+
+The simplest optional parameter has a default. It always has a value inside the action, so it needs no check:
+
+```cant title.cant
+import IO
+
+action Address(name: TEXT, title?: TEXT := ""): TEXT
+    body
+        if title == ""
+            return name
+        return "${title} ${name}"
+
+action Main(): VOID
+    body
+        IO::write("${Address("Hopper")}\n")
+        IO::write("${Address(name := "Hopper", title := "Admiral")}\n")
+
+trigger Main on Start
+```
+
+```text Output
+Hopper
+Admiral Hopper
+```
+
+Without a default, as in `title?: TEXT`, the parameter is an optional value inside the action, and you check it with `isEmpty` or `orElse`.
+
+<Warning>
+In 0.20.0, a program panics with "This local has no value yet" when it uses a parameter that has no default and was left out. Give optional parameters a default for now.
+</Warning>

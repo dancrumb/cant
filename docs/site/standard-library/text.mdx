@@ -1,0 +1,47 @@
+---
+title: "Text"
+description: "Split, trim, slice and measure text."
+---
+
+```text wrap
+length(text: TEXT): NUMBER
+split(text: TEXT, delim?: TEXT := " "): [TEXT]
+trim(text: TEXT): TEXT
+trimLeft(text: TEXT): TEXT
+trimRight(text: TEXT): TEXT
+slice(text: TEXT, start?: NUMBER := 0, end?: NUMBER): TEXT
+charAt(text: TEXT, index: NUMBER): TEXT?
+repeat(text: TEXT, times: NUMBER): TEXT
+```
+
+| Action | Gives |
+| --- | --- |
+| `length` | The number of characters. An emoji such as 😀 counts as one. |
+| `split` | The pieces between each `delim`, or each character when `delim` is `""` |
+| `trim` | The text without white space at its start and end |
+| `trimLeft`, `trimRight` | The text without white space at one end |
+| `slice` | The characters from `start` up to, but not including, `end` |
+| `charAt` | The character at `index`, or `NOTHING` if the index is past either end |
+| `repeat` | The text written `times` times |
+
+Positions start at 0, and a negative position counts from the end.
+
+```cant
+IO::write("${Text::length("héllo")}\n")
+IO::write("${Text::slice(text := "hello", start := 1, end := 3)}\n")
+IO::write("${Text::slice(text := "hello", start := -2)}\n")
+IO::write("${Text::charAt(text := "hello", index := 9) orElse "none"}\n")
+for word in Text::split("one two")
+    IO::write("[${word}]\n")
+```
+
+```text Output
+5
+el
+lo
+none
+[one]
+[two]
+```
+
+To join pieces of text, use [`Collections::join`](/standard-library/collections), or [put them in a string](/language/values-and-text#build-text).

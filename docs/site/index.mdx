@@ -1,0 +1,52 @@
+---
+title: "Learn Cant"
+sidebarTitle: "Introduction"
+description: "Cant is a small language that makes missing values and errors part of your program's types."
+---
+
+This is a whole Cant program. It asks for your name and greets you:
+
+```cant greet.cant
+import IO
+
+action Greet(): VOID
+    body
+        IO::write("What's your name? ")
+        name := IO::readline()
+        if name instanceOf IO::StreamError
+            return
+        IO::write("Hello, ${name orElse "stranger"}!\n")
+
+trigger Greet on Start
+```
+
+Two lines there do something many languages leave to you to remember. Reading a line can fail, and there might be no line to read. If you leave out either check, the program doesn't compile.
+
+## What to expect
+
+- **No null.** A value that might be missing has a different type from one that can't be. You check it, or give a fallback, before you use it. See [Optional values](/language/optionals).
+- **Errors you can see.** An action lists the errors it can give in its signature, and its callers have to deal with them. See [Errors](/language/errors).
+- **Names don't change.** Once you give a name a value, it keeps that value. See [Values and text](/language/values-and-text).
+- **Arguments have names.** `Text::repeat(text := "ab", times := 3)` says what each value is for. See [Actions and triggers](/language/actions-and-triggers).
+- **Indentation makes blocks.** There are no braces or semicolons to match up.
+
+## Start here
+
+<Columns cols={2}>
+  <Card title="Install Cant" icon="download" href="/installation">
+    Get the `cant` command and the VS Code extension.
+  </Card>
+  <Card title="Write your first program" icon="play" href="/quickstart">
+    Go from an empty file to a program that takes input.
+  </Card>
+  <Card title="Build a guessing game" icon="dice" href="/guessing-game">
+    Put loops, input and errors together.
+  </Card>
+  <Card title="Learn the language" icon="book" href="/language/actions-and-triggers">
+    Work through each part of Cant in turn.
+  </Card>
+</Columns>
+
+<Note>
+Cant is young. These docs describe version 0.20.0, and the language can still change before 1.0. Some things compile but can't run yet, and pages say so where it matters. [What runs today](/reference/current-limits) has the full list.
+</Note>

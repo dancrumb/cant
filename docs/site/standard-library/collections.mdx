@@ -1,0 +1,75 @@
+---
+title: "Collections"
+description: "Measure, join and combine arrays, maps and sets."
+---
+
+For how collections work in the language, see [Collections](/language/collections).
+
+## Any collection
+
+```text wrap
+length(coll: Collection<T>): NUMBER
+size(coll: Collection<T>): NUMBER
+join(coll: Collection<T>, delim: TEXT): TEXT
+concat(src: C, tgt: C): C
+```
+
+- `length` and `size` give the number of values. They only differ for an array with empty slots: `length` counts them, and `size` doesn't.
+- `join` turns the values into text, with `delim` between them.
+- `concat` makes a new collection from two of the same type: `tgt`'s values, then `src`'s. If two maps share a name, the new map has `src`'s value. For sets, you get every value from both.
+
+```cant
+IO::write("${Collections::join(coll := ["a", "b", "c"], delim := " | ")}\n")
+IO::write("${Collections::concat(src := [3], tgt := [1, 2])}\n")
+```
+
+```text Output
+a | b | c
+1, 2, 3
+```
+
+## Maps
+
+```text wrap
+keys(map: {T}): [TEXT]
+values(map: {T}): [T]
+```
+
+```cant
+prices := Collections::values({ apples := 3, pears := 5 })
+IO::write("${Math::sum(prices)}\n")
+```
+
+```text Output
+8
+```
+
+## Sets
+
+```text wrap
+intersect(first: SET(T), second: SET(T)): SET(T)
+difference(base: SET(T), exclude: SET(T)): SET(T)
+isSubset(subset: SET(T), superset: SET(T)): BOOLEAN
+add(set: SET(T), value: T): VOID
+remove(set: SET(T), value: T): VOID
+```
+
+- `intersect` gives the values that are in both sets.
+- `difference` gives the values of `base` that aren't in `exclude`.
+- `isSubset` says whether every value of `subset` is also in `superset`.
+
+```cant
+mine := SET("tea", "milk")
+yours := SET("milk", "eggs")
+IO::write("${Collections::intersect(first := mine, second := yours)}\n")
+IO::write("${Collections::difference(base := mine, exclude := yours)}\n")
+```
+
+```text Output
+milk
+tea
+```
+
+<Warning>
+`add` and `remove` are meant to change a set in place, but in 0.20.0 they leave it as it was, without an error. Make a new set with `concat` or `difference` instead.
+</Warning>

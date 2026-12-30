@@ -1,0 +1,42 @@
+---
+title: "Errors"
+description: "Names for the errors that the language itself gives."
+---
+
+Some errors come from the language rather than from an action you call, such as dividing by zero. Import `cant::Errors` to refer to them by name:
+
+```cant share.cant
+import IO
+import cant::Errors into Errors
+
+action Share(total: NUMBER, people: NUMBER): TEXT
+    body
+        each := total / people
+        if each instanceOf Errors::DivisionByZero
+            return "Nobody to share with"
+        return "${each} each"
+
+action Main(): VOID
+    body
+        IO::write("${Share(total := 12, people := 4)}\n")
+        IO::write("${Share(total := 12, people := 0)}\n")
+
+trigger Main on Start
+```
+
+```text Output
+3 each
+Nobody to share with
+```
+
+These are the ones you're most likely to meet:
+
+| Error | Happens when |
+| --- | --- |
+| `DivisionByZero` | You divide by zero, with `/` or `%` |
+| `FractionalModulo` | You use `%` on a number that isn't whole |
+| `InvalidEnumValue` | You pass or return a value that isn't one of an enum's choices, and the compiler couldn't tell |
+
+The module also has `IndexBeforeStart`, `DefaultUnavailable`, `RequiredField`, `UnknownField` and `CardinalityViolation`. They come from parts of the language that [don't run yet](/reference/current-limits).
+
+For how to deal with errors, see [Errors](/language/errors).

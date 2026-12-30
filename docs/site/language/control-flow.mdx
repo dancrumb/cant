@@ -1,0 +1,138 @@
+---
+title: "Control flow"
+description: "Make choices with if, and repeat work with for, while and recursion."
+---
+
+## Choose with `if`
+
+```cant
+temperature := 31
+if temperature > 30
+    IO::write("Hot\n")
+else if temperature > 15
+    IO::write("Mild\n")
+else
+    IO::write("Cold\n")
+```
+
+```text Output
+Hot
+```
+
+A condition has to be a `BOOLEAN`. There are no "truthy" values, so `if count` doesn't compile. Write `if count > 0`.
+
+Combine conditions with `and` and `or`, and reverse one with `!`:
+
+```cant
+age := 20
+hasTicket := false
+if age >= 18 and !hasTicket
+    IO::write("Buy a ticket first\n")
+```
+
+```text Output
+Buy a ticket first
+```
+
+## Loop over a collection with `for`
+
+```cant
+for name in ["Ada", "Grace", "Alan"]
+    IO::write("Hello, ${name}\n")
+```
+
+```text Output
+Hello, Ada
+Hello, Grace
+Hello, Alan
+```
+
+`for` works on [arrays and sets](/language/collections). To go through a map, loop over its keys.
+
+## Loop with `while`
+
+`while` repeats its block for as long as its condition is true. Since names don't change, the usual form is `while true`, with a `return` or `break` to stop:
+
+```cant echo.cant
+import IO
+
+action Echo(): VOID raises IO::StreamError
+    body
+        while true
+            line := IO::readline()
+            if isEmpty line
+                break
+            IO::write("${line}\n")
+        IO::write("Done\n")
+
+trigger Echo on Start
+```
+
+In any loop:
+
+- `break` ends the loop.
+- `continue` skips to the next pass.
+- `return` ends the whole action.
+
+Each one acts on the innermost loop around it, except `return`.
+
+## Keep a running total
+
+In many languages, you'd update a variable on each pass of a loop. In Cant, a name can't be given a new value, so you need another way.
+
+**Use the standard library** if it already does the job:
+
+```cant
+prices := [5, 10, 20]
+IO::write("${Math::sum(prices)}\n")
+```
+
+```text Output
+35
+```
+
+**Otherwise, use an action that calls itself**, and pass the new value as an argument:
+
+```cant count.cant
+import IO
+
+action CountTo(number: NUMBER, limit: NUMBER): VOID
+    body
+        if number > limit
+            return
+        IO::write("${number}\n")
+        CountTo(number := number + 1, limit)
+
+trigger CountTo on Start
+    arguments
+        number := 1
+        limit := 3
+```
+
+```text Output
+1
+2
+3
+```
+
+The same shape builds up a result. Here, `total` carries the answer so far:
+
+```cant factorial.cant
+import IO
+
+action Factorial(number: NUMBER, total?: NUMBER := 1): NUMBER
+    body
+        if number <= 1
+            return total
+        return Factorial(number := number - 1, total := total * number)
+
+action Main(): VOID
+    body
+        IO::write("${Factorial(5)}\n")
+
+trigger Main on Start
+```
+
+```text Output
+120
+```

@@ -1,0 +1,47 @@
+{
+  "name": "cant",
+  "displayName": "Cant",
+  "scopeName": "source.cant",
+  "fileTypes": ["cant"],
+  "patterns": [{ "include": "#code" }],
+  "repository": {
+    "code": {
+      "patterns": [
+        { "name": "comment.line.double-slash.cant", "match": "//.*$" },
+        { "include": "#string" },
+        { "name": "variable.language.cant", "match": "@[A-Za-z]+" },
+        {
+          "match": "\\b(action|enum|model|error|trigger)\\s+([A-Za-z_][A-Za-z0-9_]*(?:::[A-Za-z_][A-Za-z0-9_]*)?)",
+          "captures": {
+            "1": { "name": "keyword.other.cant" },
+            "2": { "name": "entity.name.function.cant" }
+          }
+        },
+        { "name": "constant.language.cant", "match": "\\b(true|false|NOTHING)\\b" },
+        { "name": "support.type.cant", "match": "\\b(TEXT|NUMBER|BOOLEAN|DATE_TIME|DURATION|FILE|VOID|UNKNOWN|SET|ERROR)\\b" },
+        { "name": "keyword.control.cant", "match": "\\b(if|else|for|in|while|break|continue|return|raise|raises|pass|ignore|assert|delete)\\b" },
+        { "name": "keyword.operator.word.cant", "match": "\\b(and|or|orElse|isEmpty|instanceOf)\\b" },
+        { "name": "keyword.other.cant", "match": "\\b(import|into|export|const|enum|model|body|native|on)\\b" },
+        { "name": "constant.numeric.cant", "match": "\\b(0[xX][0-9A-Fa-f_]+|0[bB][01_]+|0[oO][0-7_]+|[0-9][0-9_]*(\\.[0-9_]+)?([eE][+-]?[0-9]+)?)\\b" },
+        { "name": "entity.name.function.cant", "match": "\\b[A-Za-z_][A-Za-z0-9_]*(?=\\()" },
+        { "name": "keyword.operator.cant", "match": ":=|==|!=|<=|>=|\\*\\*|[-+*/%<>!?]" }
+      ]
+    },
+    "string": {
+      "name": "string.quoted.double.cant",
+      "begin": "\"",
+      "end": "\"",
+      "patterns": [
+        { "name": "constant.character.escape.cant", "match": "\\\\(u\\{[0-9A-Fa-f]{1,6}\\}|.)" },
+        {
+          "name": "meta.embedded.cant",
+          "begin": "\\$\\{",
+          "end": "\\}",
+          "beginCaptures": { "0": { "name": "punctuation.definition.template-expression.begin.cant" } },
+          "endCaptures": { "0": { "name": "punctuation.definition.template-expression.end.cant" } },
+          "patterns": [{ "include": "#code" }]
+        }
+      ]
+    }
+  }
+}

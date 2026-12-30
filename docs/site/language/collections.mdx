@@ -1,0 +1,147 @@
+---
+title: "Collections"
+description: "Hold several values in an array, a map or a set."
+---
+
+| Collection | Type | Value | Use it for |
+| --- | --- | --- | --- |
+| Array | `[NUMBER]` | `[1, 2, 3]` | Values in order |
+| Map | `{NUMBER}` | `{ apples := 3, pears := 5 }` | Values you look up by name |
+| Set | `SET(TEXT)` | `SET("red", "blue")` | Distinct values, in no particular order |
+
+All the values in a collection have the same type. The braces in a map's type hold the type of its values, because its keys are always text.
+
+## Arrays
+
+```cant scores.cant
+import IO
+import Collections
+
+action Show(scores: [NUMBER]): VOID
+    body
+        IO::write("${Collections::length(scores)} scores: ${scores}\n")
+        for score in scores
+            IO::write("- ${score}\n")
+
+trigger Show on Start
+    arguments
+        scores := [70, 85]
+```
+
+```text Output
+2 scores: 70, 85
+- 70
+- 85
+```
+
+To add to an array, make a new one with `concat`. Its result holds `tgt`'s values, then `src`'s:
+
+```cant
+scores := [70, 85]
+more := Collections::concat(src := [90], tgt := scores)
+IO::write("${more}\n")
+```
+
+```text Output
+70, 85, 90
+```
+
+## Maps
+
+Read a value by name with `.`. The map might not have that name, so you get an [optional value](/language/optionals):
+
+```cant stock.cant
+import IO
+import Collections
+
+action Show(stock: {NUMBER}): VOID
+    body
+        IO::write("Apples: ${stock.apples orElse 0}\n")
+        IO::write("Plums: ${stock.plums orElse 0}\n")
+        IO::write("Have pears: ${"pears" in stock}\n")
+        for name in Collections::keys(stock)
+            IO::write("- ${name}\n")
+
+trigger Show on Start
+    arguments
+        stock := { apples := 3, pears := 5 }
+```
+
+```text Output
+Apples: 3
+Plums: 0
+Have pears: true
+- apples
+- pears
+```
+
+You can't loop over a map directly. Loop over `Collections::keys` or `Collections::values` instead. Don't rely on the order they come in.
+
+Write a map's braces right where the map is expected, as the trigger does here.
+
+<Warning>
+In 0.20.0, a program panics if you name the braces first, as in `stock := { apples := 3 }`, and then pass `stock` as a map.
+</Warning>
+
+Quote a name that isn't an identifier, as in `{ "Content-Type" := "text/plain" }`.
+
+## Sets
+
+A set holds each value once:
+
+```cant
+tags := SET("new", "sale", "new")
+IO::write("${Collections::length(tags)}\n")
+IO::write("${"sale" in tags}\n")
+```
+
+```text Output
+2
+true
+```
+
+[`Collections`](/standard-library/collections) has actions to combine and compare sets.
+
+## Check for a value with `in`
+
+- In an array or a set, `x in xs` checks the values.
+- In a map, it checks the names, not the values.
+
+## Compare collections
+
+`==` is true only when both sides are the same collection. Two arrays with the same contents aren't equal:
+
+```cant
+first := [1, 2]
+second := [1, 2]
+IO::write("${first == second} ${first == first}\n")
+```
+
+```text Output
+false true
+```
+
+## Index and change a collection
+
+<Warning>
+`cant check` accepts the code in this section, but the interpreter in 0.20.0 can't run it. The program panics when it reaches it.
+</Warning>
+
+Read an array's element by its position, starting at 0. A negative index counts from the end. The result is optional, because the position might be past the end:
+
+```cant
+scores := [70, 85, 90]
+first := scores[0] orElse 0
+last := scores[-1] orElse 0
+```
+
+Replace or add a value with `:=`, and remove one with `delete`:
+
+```cant restock.cant
+action Restock(stock: {NUMBER}): VOID
+    body
+        stock["plums"] := 7
+        delete stock.apples
+```
+
+Until these run, use `for` to go through an array, and `concat` to add to one.

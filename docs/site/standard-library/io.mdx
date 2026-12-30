@@ -1,0 +1,47 @@
+---
+title: "IO"
+description: "Read input, and write output."
+---
+
+```text wrap
+write(message: TEXT, stream?: WriteStream := @stdout): VOID raises StreamError
+readline(stream?: ReadStream := @stdin): TEXT? raises StreamError
+read(stream?: ReadStream := @stdin): [NUMBER] raises StreamError
+```
+
+## write
+
+Writes text exactly as you give it. It doesn't add a line break, so end with `\n` if you want one.
+
+```cant
+IO::write("Saved\n")
+IO::write(message := "Disk nearly full\n", stream := @stderr)
+```
+
+`@stdout` is standard output, and `@stderr` is standard error.
+
+## readline
+
+Reads one line of input, without its line break. It gives:
+
+- the line, which is `""` if you press Enter without typing anything
+- `NOTHING` when there's no more input, such as when you press Ctrl+D
+- a `StreamError` if reading fails
+
+```cant name.cant
+import IO
+
+action AskName(): TEXT raises IO::StreamError
+    body
+        IO::write("Name? ")
+        name := IO::readline()
+        return name orElse "nobody"
+```
+
+## read
+
+Reads everything that's left, and returns it as bytes: numbers from 0 to 255. There's no action to turn bytes into text yet, so use `readline` for text.
+
+## StreamError
+
+Reading or writing failed. `data.reason` is a `TEXT` that says why.

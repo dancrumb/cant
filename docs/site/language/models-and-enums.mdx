@@ -1,0 +1,163 @@
+---
+title: "Models and enums"
+description: "Describe your own data, with named fields or a fixed set of choices."
+---
+
+## Models
+
+A model describes a value with named fields. Declare it at the top level:
+
+```cant person.cant
+import IO
+
+model Address
+    city: TEXT
+    postcode: TEXT
+
+model Person
+    name: TEXT
+    address: Address
+    nickname?: TEXT
+    country?: TEXT := "GB"
+
+action Describe(person: Person): TEXT
+    body
+        shortName := person.nickname orElse person.name
+        return "${shortName} lives in ${person.address.city}, ${person.country}"
+
+action Main(): VOID
+    body
+        home := { city := "London", postcode := "W1" }
+        IO::write("${Describe({ name := "Ada", address := home })}\n")
+        IO::write("${Describe({ name := "Grace", nickname := "Amazing", address := home, country := "US" })}\n")
+
+trigger Main on Start
+```
+
+```text Output
+Ada lives in London, GB
+Amazing lives in London, US
+```
+
+Make a value by writing its fields in braces. There's no constructor: Cant checks the fields when you use the value as a `Person`.
+
+- **Required fields**, such as `name`, must be there.
+- **Optional fields** have a `?`. Reading one gives an [optional value](/language/optionals).
+- **Defaults** follow `:=`. A field with a default always has a value.
+
+A missing required field, an extra field or a field of the wrong type is a compile-time error:
+
+```cant Doesn't compile
+import IO
+
+model Person
+    name: TEXT
+    age: NUMBER
+
+action Greet(person: Person): VOID
+    body
+        IO::write("Hello, ${person.name}\n")
+
+action Main(): VOID
+    body
+        Greet({ name := "Ada" })
+
+trigger Main on Start
+```
+
+Two models with the same fields are still different types, so you can't pass one where the other is expected.
+
+<Note>
+In 0.20.0, the interpreter can't run a model value with an array, map or set in a field. It also can't change a field after the value is made.
+</Note>
+
+## Enums
+
+An enum is a fixed set of choices. Write a member as `Enum.member`:
+
+```cant status.cant
+import IO
+
+enum Status
+    Waiting
+    InProgress := "In progress"
+    Done
+
+action Icon(status: Status): TEXT
+    body
+        if status == Status.Done
+            return "[x]"
+        if status == Status.InProgress
+            return "[~]"
+        return "[ ]"
+
+action Show(task: TEXT, status: Status): VOID
+    body
+        IO::write("${Icon(status)} ${task} (${status})\n")
+
+action Main(): VOID
+    body
+        Show(task := "Write docs", status := Status.InProgress)
+        Show(task := "Have lunch", status := "Done")
+
+trigger Main on Start
+```
+
+```text Output
+[~] Write docs (In progress)
+[x] Have lunch (Done)
+```
+
+A member's value is its own name, unless you give it another with `:=`. Values can also be numbers, as long as every member has one:
+
+```cant priority.cant
+enum Priority
+    Low := 1
+    High := 2
+```
+
+You can pass a plain value, such as `"Done"`, where an enum is expected. If the compiler can see that it isn't one of the choices, that's an error.
+
+For choices you need in only one place, write the enum in the type itself:
+
+```cant paint.cant
+import IO
+
+action Paint(finish: enum("matt", "gloss")): VOID
+    body
+        IO::write("Painting it ${finish}\n")
+
+trigger Paint on Start
+    arguments
+        finish := "matt"
+```
+
+```text Output
+Painting it matt
+```
+
+## Values of any type
+
+`UNKNOWN` accepts a value of any type. Find out what it is with `instanceOf` before you use it:
+
+```cant describe.cant
+import IO
+
+action Describe(value: UNKNOWN): TEXT
+    body
+        if value instanceOf NUMBER
+            return "the number ${value}"
+        if value instanceOf TEXT
+            return "the text '${value}'"
+        return "something else"
+
+action Main(): VOID
+    body
+        IO::write("${Describe(42)}, ${Describe("hi")}, ${Describe(true)}\n")
+
+trigger Main on Start
+```
+
+```text Output
+the number 42, the text 'hi', something else
+```

@@ -1,0 +1,89 @@
+---
+title: "Modules and imports"
+description: "Split a program into files, and use the standard library."
+---
+
+Each `.cant` file is a module. A module sees its own declarations and what it imports.
+
+## Use the standard library
+
+Import a [standard library](/standard-library/overview) module by name:
+
+```cant
+IO::write("${Math::floor(2.7)}\n")
+```
+
+```text Output
+2
+```
+
+After `import Math`, you can write `Math::floor(2.7)` or just `floor(2.7)`. These docs always use the longer form. It shows where a name comes from, and it avoids clashes: `Text` and `Collections` both have a `length`, so plain `length` doesn't compile if you import both.
+
+`import IO` is short for `import cant::IO`. To choose your own name for a module, add `into`:
+
+```cant rename.cant
+import IO into io
+
+action Main(): VOID
+    body
+        io::write("Hello\n")
+
+trigger Main on Start
+```
+
+```text Output
+Hello
+```
+
+After `into`, only the new name works.
+
+## Split your program into files
+
+Put `export` before a declaration to let other files use it. Then import the file by its path, starting with `./`:
+
+<CodeGroup>
+
+```cant main.cant
+import IO
+import "./greetings.cant" into greetings
+
+action Main(): VOID
+    body
+        IO::write("${greetings::Hello("Ada")}\n")
+
+trigger Main on Start
+```
+
+```cant greetings.cant
+const PUNCTUATION := "!"
+
+export action Hello(name: TEXT): TEXT
+    body
+        return "Hello, ${name}${PUNCTUATION}"
+```
+
+</CodeGroup>
+
+```text Output
+Hello, Ada!
+```
+
+Run the file with the trigger: `cant run main.cant`. Cant finds the others from the imports.
+
+- `PUNCTUATION` has no `export`, so only `greetings.cant` can use it.
+- You can export actions, constants, models, enums and errors. You can't export a trigger, and a trigger in an imported file doesn't run.
+- Without `into`, an imported file's names go straight into your file, so you'd write `Hello("Ada")`.
+
+## Name your folders
+
+In a larger program, relative paths get awkward. Add a file called `cant.json` at the top of your project to give folders a name, called a scope:
+
+```json cant.json
+{
+  "scopes": {
+    "app": "./src/"
+  }
+}
+```
+
+Now `import app::Greetings` finds `src/Greetings.cant`, from any file in the project. A folder's path must end in `/`, and file names are case-sensitive.

@@ -1,0 +1,28 @@
+---
+title: "Conversion"
+description: "Turn text into numbers, and write numbers in another base."
+---
+
+```text wrap
+textToNumber(text: TEXT, base?: NUMBER := 10): NUMBER raises NotANumber, InvalidBase
+numberToText(number: NUMBER, base?: NUMBER := 10): TEXT raises InvalidBase
+```
+
+```cant
+hex := Conversion::textToNumber(text := "ff", base := 16)
+if hex instanceOf ERROR
+    IO::write("Not a number\n")
+else
+    IO::write("${hex}\n")
+```
+
+```text Output
+255
+```
+
+To put a number into text in base 10, you don't need this module. Write `"${number}"`.
+
+## Errors
+
+- `NotANumber`: the text isn't a number in that base, or the number is too large.
+- `InvalidBase`: the base isn't a whole number from 2 to 36.

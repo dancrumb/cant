@@ -1,0 +1,46 @@
+---
+title: "Standard library"
+sidebarTitle: "Overview"
+description: "The modules that come with Cant."
+---
+
+Import a module by name, then call its actions with the module's name in front:
+
+```cant upper.cant
+import IO
+import Text
+
+action Main(): VOID
+    body
+        IO::write("${Text::repeat(text := "-", times := 10)}\n")
+
+trigger Main on Start
+```
+
+```text Output
+----------
+```
+
+| Module | What it's for |
+| --- | --- |
+| [`IO`](/standard-library/io) | Reading input and writing output |
+| [`Console`](/standard-library/console) | Logging messages with a level |
+| [`Text`](/standard-library/text) | Splitting, trimming and slicing text |
+| [`Conversion`](/standard-library/conversion) | Turning text into numbers, and numbers into text in another base |
+| [`Math`](/standard-library/math) | Rounding, totals, roots, trigonometry and random numbers |
+| [`Collections`](/standard-library/collections) | Working with arrays, maps and sets |
+| [`Time`](/standard-library/time) | Calendar arithmetic, time zones and formatting dates |
+| [`Errors`](/standard-library/errors) | Names for the errors that the language itself gives |
+
+## Read a signature
+
+These pages show each action's signature, such as:
+
+```text wrap
+round(number: NUMBER, places?: NUMBER := 0): NUMBER
+```
+
+- `places?` is optional, and is 0 if you leave it out.
+- A `?` after the return type means the result might be missing. See [Optional values](/language/optionals).
+- `raises` lists the errors you have to deal with. See [Errors](/language/errors).
+- `Collection<T>` means an array, a map or a set. You can't write that type in your own programs.

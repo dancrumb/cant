@@ -1,0 +1,117 @@
+---
+title: "Values and text"
+description: "The basic types, how to name a value, and how to build text."
+---
+
+## Basic types
+
+| Type | Holds | Examples |
+| --- | --- | --- |
+| `TEXT` | Text | `"Hello"` |
+| `NUMBER` | A whole or fractional number | `42`, `3.14`, `1_000_000`, `0xFF` |
+| `BOOLEAN` | True or false | `true`, `false` |
+| `DATE_TIME` | An instant in time | `DATE_TIME("2026-01-31T09:00:00Z")` |
+| `DURATION` | A length of time | `DURATION("PT1H30M")` |
+
+Cant doesn't convert between types behind your back. `1 == "1"` is a compile-time error, not `false`. To turn text into a number, use [`Conversion`](/standard-library/conversion).
+
+A `NUMBER` is a 64-bit floating-point number, as in JavaScript, so `0.1 + 0.2` is `0.30000000000000004`. Use [`Math::round`](/standard-library/math) before you show a result to people.
+
+## Name a value
+
+Use `:=` to give a value a name. You don't write its type, because Cant works it out.
+
+```cant
+price := 20
+quantity := 3
+total := price * quantity
+IO::write("${total}\n")
+```
+
+```text Output
+60
+```
+
+A name keeps its value. Giving it another one in the same block is an error:
+
+```cant Doesn't compile
+count := 1
+count := 2
+```
+
+So you give each step its own name, such as `subtotal` and then `total`.
+
+### Names inside nested blocks
+
+A nested block can reuse a name from outside it. That makes a new name, and the outer one keeps its value:
+
+```cant
+name := "Ada"
+if true
+    name := "Grace"
+    IO::write("${name}\n")
+IO::write("${name}\n")
+```
+
+```text Output
+Grace
+Ada
+```
+
+<Warning>
+This catches people out in loops. `total := total + n` inside a loop makes a new `total` on each pass, and the outer one never changes. [Control flow](/language/control-flow#keep-a-running-total) shows what to do instead.
+</Warning>
+
+## Build text
+
+Text goes in double quotes. Put any expression inside `${ }` to include its value:
+
+```cant
+name := "Ada"
+IO::write("${name} has ${2 + 1} messages\n")
+```
+
+```text Output
+Ada has 3 messages
+```
+
+That's also how you join text. `+` only works on numbers, dates and durations, so `"a" + "b"` doesn't compile. Write `"${first}${second}"` instead.
+
+These escapes work inside text:
+
+| Write | To get |
+| --- | --- |
+| `\n` | A new line |
+| `\t` | A tab |
+| `\"` | A double quote |
+| `\\` | A backslash |
+| `\$` | A dollar sign, so `\${` isn't the start of an expression |
+| `\u{1F600}` | A character, by its Unicode code point |
+
+Text can't run over more than one line of your file. Use `\n` for a line break.
+
+For splitting, trimming and slicing, see [`Text`](/standard-library/text).
+
+## Declare a constant
+
+To share a value across a file, declare it at the top level with `const`:
+
+```cant circle.cant
+import IO
+import Math
+
+const RADIUS := 2
+
+action Main(): VOID
+    body
+        area := Math::PI * RADIUS ** 2
+        IO::write("${Math::round(number := area, places := 2)}\n")
+
+trigger Main on Start
+```
+
+```text Output
+12.57
+```
+
+The compiler has to know a constant's value, so it can't be the result of calling an action. It can't be an array, map or set either.

@@ -1,0 +1,68 @@
+{
+  "$schema": "https://mintlify.com/docs.json",
+  "theme": "mint",
+  "name": "Cant",
+  "description": "Learn Cant, a small language that makes missing values and errors part of your program's types.",
+  "colors": {
+    "primary": "#9A5F0B",
+    "light": "#E8A33D",
+    "dark": "#9A5F0B"
+  },
+  "logo": {
+    "light": "/logo/light.svg",
+    "dark": "/logo/dark.svg"
+  },
+  "favicon": "/favicon.svg",
+  "styling": {
+    "codeblocks": {
+      "languages": {
+        "custom": ["/languages/cant.json"]
+      }
+    }
+  },
+  "navigation": {
+    "groups": [
+      {
+        "group": "Get started",
+        "pages": ["index", "installation", "quickstart", "guessing-game"]
+      },
+      {
+        "group": "The language",
+        "pages": [
+          "language/actions-and-triggers",
+          "language/values-and-text",
+          "language/control-flow",
+          "language/optionals",
+          "language/errors",
+          "language/collections",
+          "language/models-and-enums",
+          "language/modules"
+        ]
+      },
+      {
+        "group": "Standard library",
+        "pages": [
+          "standard-library/overview",
+          "standard-library/io",
+          "standard-library/console",
+          "standard-library/text",
+          "standard-library/conversion",
+          "standard-library/math",
+          "standard-library/collections",
+          "standard-library/time",
+          "standard-library/errors"
+        ]
+      },
+      {
+        "group": "Reference",
+        "pages": ["reference/cli", "reference/operators", "reference/current-limits"]
+      }
+    ]
+  },
+  "navbar": {
+    "links": [{ "label": "GitHub", "href": "https://github.com/dancrumb/cant" }]
+  },
+  "footer": {
+    "socials": { "github": "https://github.com/dancrumb/cant" }
+  }
+}

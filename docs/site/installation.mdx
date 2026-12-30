@@ -1,0 +1,33 @@
+---
+title: "Install Cant"
+sidebarTitle: "Installation"
+description: "Install the cant command, and set up VS Code to check your programs as you type."
+---
+
+You need [Node.js](https://nodejs.org) 22 or later.
+
+<Steps>
+  <Step title="Install the cant command">
+    ```sh
+    npm install -g @dancrumb/cant
+    ```
+  </Step>
+  <Step title="Check that it works">
+    ```sh
+    cant version
+    ```
+
+    You should see a version number, such as `cant 0.20.0`.
+  </Step>
+  <Step title="Add the VS Code extension">
+    This step is optional, but it helps while you're learning: the extension shows every problem as you type, rather than when you run the program.
+
+    ```sh
+    code --install-extension wasakatechnologies.cant-vscode
+    ```
+
+    You can also search for **Cant** in the Extensions view. The extension adds highlighting, completion, hover, go to definition and formatting for `.cant` files.
+  </Step>
+</Steps>
+
+Next, [write your first program](/quickstart).

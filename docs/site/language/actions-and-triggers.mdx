@@ -1,0 +1,144 @@
+---
+title: "Actions and triggers"
+description: "Actions do the work in a Cant program, and triggers say when to run them."
+---
+
+A Cant file is a list of declarations, such as imports, constants, actions and triggers. Code that does something always lives inside an action.
+
+## Declare an action
+
+```cant area.cant
+import IO
+
+action Area(width: NUMBER, height: NUMBER): NUMBER
+    body
+        return width * height
+
+action Main(): VOID
+    body
+        size := Area(width := 3, height := 4)
+        IO::write("${size}\n")
+
+trigger Main on Start
+```
+
+```text Output
+12
+```
+
+The first line of an action is its signature: its name, its parameters with their types, and the type it returns. The code goes in an indented block under `body`.
+
+An action that returns nothing has the return type `VOID`. Any other action has to return a value on every path through it.
+
+The order of declarations doesn't matter, so `Main` could come before `Area`.
+
+## Pass arguments by name
+
+Name each argument, using `:=`. You can give them in any order.
+
+There are two short forms:
+
+```cant shapes.cant
+import IO
+
+action Area(width: NUMBER, height: NUMBER): NUMBER
+    body
+        return width * height
+
+action Double(number: NUMBER): NUMBER
+    body
+        return number * 2
+
+action Main(): VOID
+    body
+        width := 3
+        height := 4
+        // The names match the parameters
+        IO::write("${Area(width, height)}\n")
+        // There is only one required parameter
+        IO::write("${Double(21)}\n")
+
+trigger Main on Start
+```
+
+```text Output
+12
+42
+```
+
+- If a variable has the same name as the parameter, write it once.
+- If an action has exactly one required parameter, and that's all you're passing, leave out the name.
+
+Anything else needs names, so `Area(3, 4)` doesn't compile.
+
+## Make a parameter optional
+
+Put `?` after a parameter's name to let callers leave it out. Add a default with `:=`:
+
+```cant greet.cant
+import IO
+
+action Greet(name: TEXT, greeting?: TEXT := "Hello"): VOID
+    body
+        IO::write("${greeting}, ${name}!\n")
+
+action Main(): VOID
+    body
+        Greet("Ada")
+        Greet(name := "Grace", greeting := "Welcome")
+
+trigger Main on Start
+```
+
+```text Output
+Hello, Ada!
+Welcome, Grace!
+```
+
+An optional parameter with no default might hold no value, so you have to check it before you use it. See [Optional values](/language/optionals#take-an-optional-parameter).
+
+## Run an action with a trigger
+
+`trigger Main on Start` runs `Main` when the program starts. If the action has parameters, the trigger gives their values, one per line:
+
+```cant start.cant
+import IO
+
+action Greet(name: TEXT): VOID
+    body
+        IO::write("Hello, ${name}!\n")
+
+trigger Greet on Start
+    arguments
+        name := "Ada"
+```
+
+```text Output
+Hello, Ada!
+```
+
+A trigger always names its arguments in full. The short forms are only for calls.
+
+<Note>
+`Start` is the only trigger that runs today. See [What runs today](/reference/current-limits).
+</Note>
+
+## Set the exit code
+
+If the action on a `Start` trigger returns a `NUMBER`, that's the program's exit code. By convention, 0 means success.
+
+```cant exit.cant
+action Main(): NUMBER
+    body
+        return 3
+
+trigger Main on Start
+```
+
+The number must be whole, from -128 to 255. A negative number counts back from 256, so -1 becomes 255. An action that returns `VOID` gives 0. A `Start` action can't return any other type.
+
+## Indentation and comments
+
+Blocks are made by indentation. Every line in a block is indented by the same amount, further than the line that starts it. The usual indent is four spaces, and `cant fmt` tidies it for you.
+
+A comment starts with `//` and runs to the end of the line.

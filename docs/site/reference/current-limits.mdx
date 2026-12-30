@@ -1,0 +1,34 @@
+---
+title: "What runs today"
+description: "Parts of Cant that you can write, but that version 0.20.0 can't run yet."
+---
+
+The compiler is ahead of the interpreter. `cant check` accepts everything on this page, but a program stops with a panic when it reaches it, unless the table says otherwise.
+
+| You can't run | Do this for now |
+| --- | --- |
+| `raise` and `pass` | Return an [optional value](/language/optionals#return-an-optional-value). Handling errors from the standard library works. |
+| `assert` | Use `if`, and return early |
+| Reading by index: `xs[0]`, `map["name"]` | Use `for` on an array, and `map.name` on a map |
+| Changing a collection or a field: `xs[0] := 1`, `delete map.name` | Make a new collection with `Collections::concat` |
+| `Collections::add` and `Collections::remove` | These don't panic. They leave the set unchanged. Use `concat` or `difference`. |
+| Using an optional parameter that has no default and was left out | Give it a default, as in `title?: TEXT := ""` |
+| Naming a map, as in `stock := { apples := 3 }`, then passing it as a map | Write the braces in the call itself |
+| An array, map or set in a model's field | Pass the collection as a parameter of its own |
+| Triggers other than `Start` | A program with one doesn't start |
+| `TestCase` triggers | These don't panic. There's no command to run tests yet, so nothing happens. |
+| Actions written in TypeScript, with `native` | None yet |
+
+## If you see a panic
+
+A message that starts like this means you've reached one of these limits, not that your code is wrong:
+
+```text
+panic: The interpreter can't run raise statements yet.
+```
+
+Newer versions run more of the language, so check for an update with `npm install -g @dancrumb/cant@latest`.
+
+## Going deeper
+
+Cant's design decisions are written up in the [repository](https://github.com/dancrumb/cant/tree/main/docs/adr), including parts that these docs leave out, such as entities and permissions. They're written for people working on Cant, so they go into much more detail.

@@ -1,0 +1,104 @@
+---
+title: "Write your first program"
+sidebarTitle: "Quickstart"
+description: "Write, run and change a Cant program, and see what the compiler does when something is wrong."
+---
+
+This takes about five minutes. You need the [`cant` command](/installation).
+
+<Steps>
+  <Step title="Say hello">
+    Create a file called `hello.cant`:
+
+    ```cant hello.cant
+    import IO
+
+    action SayHello(): VOID
+        body
+            IO::write("Hello, world!\n")
+
+    trigger SayHello on Start
+    ```
+
+    Run it:
+
+    ```sh
+    cant run hello.cant
+    ```
+
+    ```text Output
+    Hello, world!
+    ```
+
+    There are three parts:
+
+    - `import IO` brings in the standard library module that reads and writes.
+    - `action SayHello(): VOID` declares an action, which is what Cant calls a function. `VOID` means it doesn't return a value.
+    - `trigger SayHello on Start` runs the action when the program starts. Without a trigger, nothing happens.
+  </Step>
+  <Step title="Give the action a parameter">
+    ```cant hello.cant
+    import IO
+
+    action SayHello(name: TEXT): VOID
+        body
+            IO::write("Hello, ${name}!\n")
+
+    trigger SayHello on Start
+        arguments
+            name := "Ada"
+    ```
+
+    ```text Output
+    Hello, Ada!
+    ```
+
+    `${name}` puts a value into text. The trigger now has to say what `name` is.
+  </Step>
+  <Step title="Make a mistake">
+    Change the last line to `name := 42` and check the program without running it:
+
+    ```cant Doesn't compile
+    import IO
+
+    action SayHello(name: TEXT): VOID
+        body
+            IO::write("Hello, ${name}!\n")
+
+    trigger SayHello on Start
+        arguments
+            name := 42
+    ```
+
+    ```sh
+    cant check hello.cant
+    ```
+
+    Cant points at the `42`, and says it needs `TEXT`. `cant run` makes the same checks first, so a program with a problem like this never starts.
+  </Step>
+  <Step title="Ask for the name">
+    ```cant hello.cant
+    import IO
+
+    action SayHello(): VOID
+        body
+            IO::write("What's your name? ")
+            name := IO::readline()
+            if name instanceOf IO::StreamError
+                IO::write("I couldn't read that.\n")
+                return
+            if isEmpty name
+                IO::write("Goodbye, then.\n")
+                return
+            IO::write("Hello, ${name}!\n")
+
+    trigger SayHello on Start
+    ```
+
+    `readline` gives you one of three things: an error, nothing at all (if you press Ctrl+D), or a line of text. After the two checks, only text is left, so you can use `name` in the greeting.
+
+    Try deleting one of the checks, and see what `cant check` says.
+  </Step>
+</Steps>
+
+Next, [build a guessing game](/guessing-game), or read about [actions and triggers](/language/actions-and-triggers) in more detail.

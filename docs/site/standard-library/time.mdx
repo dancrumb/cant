@@ -1,0 +1,73 @@
+---
+title: "Time"
+description: "Work with dates, time zones and lengths of time."
+---
+
+## Dates without a module
+
+You don't need to import anything to write a date or do exact arithmetic with one:
+
+```cant
+start := DATE_TIME("2026-01-31T09:00:00Z")
+finish := start + DURATION("PT1H30M")
+IO::write("${finish}\n")
+IO::write("${finish - start}\n")
+IO::write("${finish > start}\n")
+```
+
+```text Output
+2026-01-31T10:30:00.000Z
+PT1H30M
+true
+```
+
+- A `DATE_TIME` is an exact instant. Write it in ISO 8601 form, ending in `Z` or an offset such as `+01:00`.
+- A `DURATION` is a length of time. `P2D` is two days, and `PT1H30M` is an hour and a half. It has no months or years, because their lengths vary.
+- `@now` is the time when the program's trigger started. It doesn't change while the program runs.
+
+## Calendar arithmetic
+
+```text wrap
+addDays(time: DATE_TIME, days: NUMBER, zone: TEXT): DATE_TIME raises UnknownTimeZone, NotWholeNumber
+addMonths(time: DATE_TIME, months: NUMBER, zone: TEXT): DATE_TIME raises UnknownTimeZone, NotWholeNumber
+addYears(time: DATE_TIME, years: NUMBER, zone: TEXT): DATE_TIME raises UnknownTimeZone, NotWholeNumber
+```
+
+These move by the calendar rather than by an exact length of time. They need a time zone, such as `"Europe/London"` or `"UTC"`, to know where each day starts. A negative number moves back.
+
+```cant
+start := DATE_TIME("2026-01-31T09:00:00Z")
+next := ignore Time::addMonths(time := start, months := 1, zone := "UTC")
+IO::write("${next}\n")
+```
+
+```text Output
+2026-02-28T09:00:00.000Z
+```
+
+February has no 31st, so you get its last day.
+
+## Format and parse
+
+```text wrap
+format(time: DATE_TIME, zone: TEXT, locale?: TEXT := "en", style?: enum("date", "time", "dateTime") := "dateTime"): TEXT raises UnknownTimeZone
+parse(text: TEXT): DATE_TIME raises InvalidDateTime
+```
+
+```cant
+start := DATE_TIME("2026-01-31T09:00:00Z")
+shown := ignore Time::format(time := start, zone := "Asia/Tokyo", style := "date")
+IO::write("${shown}\n")
+```
+
+```text Output
+Jan 31, 2026
+```
+
+`parse` reads text in the same form as a `DATE_TIME` in your code.
+
+## Errors
+
+- `UnknownTimeZone`: the time zone's name isn't one Cant knows.
+- `NotWholeNumber`: the number of days, months or years has a fraction.
+- `InvalidDateTime`: the text isn't a date and time in the right form.

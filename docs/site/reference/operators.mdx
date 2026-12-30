@@ -1,0 +1,35 @@
+---
+title: "Operators"
+description: "Every operator, and which ones bind most tightly."
+---
+
+From the tightest binding to the loosest:
+
+| Operators | What they do |
+| --- | --- |
+| `::` | Name something in a module: `Math::PI` |
+| `.`, `( )`, `[ ]` | Read a member, call an action, index a collection |
+| `orElse` | Give a fallback for an optional value |
+| `isEmpty`, `ignore`, `!`, `-` (one value) | Check for no value, ignore an error, reverse a `BOOLEAN`, negate |
+| `**` | Raise to a power |
+| `*`, `/`, `%` | Multiply, divide, remainder |
+| `+`, `-` | Add, subtract |
+| `==`, `!=`, `<`, `<=`, `>`, `>=`, `in`, `instanceOf` | Compare, look for a value in a collection, check a type |
+| `and` | True when both sides are |
+| `or` | True when either side is |
+
+Use parentheses to group. `:=` isn't an operator: it names a value, and can't be used inside an expression.
+
+## Worth knowing
+
+- **No conversion.** Both sides of an operator need the same type, so `1 == "1"` doesn't compile.
+- **`+` doesn't join text.** Write `"${first}${second}"`.
+- **`/` keeps fractions.** `7 / 2` is `3.5`.
+- **`%` follows the sign of the right side.** `-7 % 3` is `2`, not `-1` as in JavaScript. It only works on whole numbers.
+- **Negation comes before powers.** `-2 ** 2` is `4`.
+- **`orElse` comes before arithmetic.** `count orElse 0 + 1` means `(count orElse 0) + 1`.
+- **Comparisons don't chain.** Write `low <= x and x <= high`, not `low <= x <= high`.
+- **Capitals come first.** `"Z" < "a"` is true, because text is ordered by character code.
+- **The right side may not run.** `and`, `or` and `orElse` only work out their right side when they need it.
+
+Cant has no `++`, no `? :` and no bitwise operators.

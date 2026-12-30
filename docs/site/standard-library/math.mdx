@@ -1,0 +1,89 @@
+---
+title: "Math"
+description: "Round, total and compare numbers, and make random ones."
+---
+
+## Rounding
+
+```text wrap
+floor(number: NUMBER): NUMBER
+ceil(number: NUMBER): NUMBER
+trunc(number: NUMBER): NUMBER
+round(number: NUMBER, places?: NUMBER := 0): NUMBER
+isWhole(number: NUMBER): BOOLEAN
+```
+
+| Action | Gives | `2.5` | `-2.5` |
+| --- | --- | --- | --- |
+| `floor` | The nearest whole number at or below | 2 | -3 |
+| `ceil` | The nearest whole number at or above | 3 | -2 |
+| `trunc` | The number without its fraction | 2 | -2 |
+| `round` | The nearest number, with ties going away from zero | 3 | -3 |
+
+`places` is how many digits `round` keeps after the decimal point:
+
+```cant
+IO::write("${Math::round(number := 0.1 + 0.2, places := 2)}\n")
+```
+
+```text Output
+0.3
+```
+
+## Totals and comparisons
+
+```text wrap
+sum(numbers: Collection<NUMBER>): NUMBER
+min(numbers: Collection<NUMBER>): NUMBER?
+max(numbers: Collection<NUMBER>): NUMBER?
+abs(number: NUMBER): NUMBER
+sign(number: NUMBER): NUMBER
+```
+
+`min` and `max` give `NOTHING` when the collection is empty, and `sum` gives 0. `sign` gives -1, 0 or 1.
+
+## Random numbers
+
+```text wrap
+random(): NUMBER
+randomWhole(low: NUMBER, high: NUMBER): NUMBER raises InvalidRange
+```
+
+`random` gives a number from 0 up to, but not including, 1. `randomWhole` gives a whole number from `low` to `high`, including both.
+
+<Warning>
+These numbers aren't secure. Don't use them for passwords, tokens or keys.
+</Warning>
+
+## Powers and logarithms
+
+```text wrap
+sqrt(number: NUMBER): NUMBER raises NotARealNumber
+exp(number: NUMBER): NUMBER
+log(number: NUMBER, base?: NUMBER := E): NUMBER raises NotARealNumber
+```
+
+For other powers, use the `**` operator.
+
+## Trigonometry
+
+```text wrap
+sin(angle: NUMBER): NUMBER
+cos(angle: NUMBER): NUMBER
+tan(angle: NUMBER): NUMBER
+asin(number: NUMBER): NUMBER raises NotARealNumber
+acos(number: NUMBER): NUMBER raises NotARealNumber
+atan(number: NUMBER): NUMBER
+atan2(y: NUMBER, x: NUMBER): NUMBER
+```
+
+Angles are in radians.
+
+## Constants
+
+`Math::PI` and `Math::E`.
+
+## Errors
+
+- `NotARealNumber`: the answer isn't a real number, such as the square root of -1.
+- `InvalidRange`: there's no whole number from `low` to `high`, or one of them is too large to be exact (beyond ±2<sup>53</sup>).

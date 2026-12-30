@@ -1,0 +1,31 @@
+---
+title: "Console"
+description: "Log messages for people to read."
+---
+
+```text wrap
+error(message: TEXT, data?: {UNKNOWN}): VOID
+warn(message: TEXT, data?: {UNKNOWN}): VOID
+info(message: TEXT, data?: {UNKNOWN}): VOID
+debug(message: TEXT, data?: {UNKNOWN}): VOID
+trace(message: TEXT, data?: {UNKNOWN}): VOID
+log(level?: LogLevel := LogLevel.Info, message: TEXT, data?: {UNKNOWN}): VOID
+```
+
+Each action writes one line to standard error: the level, the message and any data. That keeps logs apart from your program's output.
+
+```cant
+Console::info(message := "Server ready", data := { host := "localhost", port := 8080 })
+Console::warn("Low on space")
+Console::log(level := Console::LogLevel.Debug, message := "Cache hit")
+```
+
+```text Output
+INFO  Server ready  host: localhost, port: 8080
+WARN  Low on space
+DEBUG Cache hit
+```
+
+Use `log` when you work out the level as the program runs. `LogLevel` has the members `Error`, `Warn`, `Info`, `Debug` and `Trace`.
+
+Logging never gives an error. If a line can't be written, it's dropped.

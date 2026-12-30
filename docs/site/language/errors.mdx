@@ -1,0 +1,208 @@
+---
+title: "Errors"
+description: "Handle errors, pass them to your caller, ignore them, and declare your own."
+---
+
+An action lists the errors it can give after `raises` in its signature. For example, this is how the standard library declares `textToNumber`:
+
+```text wrap
+action textToNumber(text: TEXT, base?: NUMBER := 10): NUMBER raises NotANumber, InvalidBase
+```
+
+When you call it, you get a result that holds either a number or one of those errors. Before you use the result, you have to say what happens if it's an error. You have three choices.
+
+| You want to | Do this |
+| --- | --- |
+| Handle it here | Check the result with `instanceOf` |
+| Leave it to your caller | List the error in your own `raises` |
+| Say it won't happen | Use `ignore` |
+
+If you do none of these, the program doesn't compile:
+
+```cant Doesn't compile
+number := Conversion::textToNumber("42")
+IO::write("${number + 1}\n")
+```
+
+## Handle an error
+
+Check the result with `instanceOf`:
+
+```cant parse.cant
+import IO
+import Conversion
+
+action Describe(text: TEXT): TEXT
+    body
+        number := Conversion::textToNumber(text)
+        if number instanceOf Conversion::NotANumber
+            return "'${text}' isn't a number"
+        if number instanceOf Conversion::InvalidBase
+            return "That base doesn't work"
+        return "One more is ${number + 1}"
+
+action Main(): VOID
+    body
+        IO::write("${Describe("41")}\n")
+        IO::write("${Describe("lots")}\n")
+
+trigger Main on Start
+```
+
+```text Output
+One more is 42
+'lots' isn't a number
+```
+
+Once every error has been ruled out, `number` is a plain `NUMBER`. If you check only some of them, the compiler names the ones that are left.
+
+To treat all errors the same way, check for `ERROR`:
+
+```cant
+number := Conversion::textToNumber("lots")
+if number instanceOf ERROR
+    IO::write("Something went wrong\n")
+else
+    IO::write("${number}\n")
+```
+
+```text Output
+Something went wrong
+```
+
+### Read an error's data
+
+Some errors carry data. After you've checked for a specific error, read it from `data`:
+
+```cant
+line := IO::readline()
+if line instanceOf IO::StreamError
+    IO::write("Couldn't read: ${line.data.reason}\n")
+else
+    IO::write("${line orElse "(nothing)"}\n")
+```
+
+## Leave an error to your caller
+
+List the error in your own `raises`, then use the result as if it were a value. If it holds an error, your action ends there and its caller gets the error:
+
+```cant add.cant
+import IO
+import Conversion
+
+action Add(first: TEXT, second: TEXT): NUMBER raises Conversion::NotANumber, Conversion::InvalidBase
+    body
+        return Conversion::textToNumber(first) + Conversion::textToNumber(second)
+
+action Main(): VOID
+    body
+        total := Add(first := "2", second := "three")
+        if total instanceOf ERROR
+            IO::write("Please give me two numbers\n")
+        else
+            IO::write("${total}\n")
+
+trigger Main on Start
+```
+
+```text Output
+Please give me two numbers
+```
+
+The action ends when it **uses** the result, not when it gives it a name. So you can still check for some errors yourself and leave the rest.
+
+`raises @all` covers any error. It's convenient, but your callers then don't know what to expect.
+
+If an error gets all the way out of the action on a `Start` trigger, the program stops with a message and exits with 1.
+
+## Ignore an error
+
+`ignore` says that you don't expect an error:
+
+```cant
+root := ignore Math::sqrt(16)
+IO::write("${root}\n")
+```
+
+```text Output
+4
+```
+
+If you're wrong, the program **panics**: it stops with a message as soon as you use the value. A program can't catch a panic, so only use `ignore` when you know the error can't happen.
+
+### Calls on their own line
+
+If you call an action and don't use its result, any error it gives is ignored without a panic, unless your action lists that error in `raises`. That's why you can write `IO::write("Hello")` without checking whether it worked.
+
+## Division
+
+Dividing by zero gives an error, so `/` and `%` have to be handled too, unless you divide by a number that the compiler can see isn't zero:
+
+```cant average.cant
+import IO
+import Math
+import Collections
+import cant::Errors into Errors
+
+action Average(numbers: [NUMBER]): NUMBER raises Errors::DivisionByZero
+    body
+        return Math::sum(numbers) / Collections::length(numbers)
+
+action Main(): VOID
+    body
+        IO::write("${10 / 4}\n")
+        average := Average([])
+        if average instanceOf Errors::DivisionByZero
+            IO::write("There's nothing to average\n")
+
+trigger Main on Start
+```
+
+```text Output
+2.5
+There's nothing to average
+```
+
+[`cant::Errors`](/standard-library/errors) lists the errors that the language itself can give.
+
+## Declare your own errors
+
+<Warning>
+You can declare errors and write `raise` and `pass`, and `cant check` accepts them. In 0.20.0, though, the interpreter can't run `raise` or `pass`, so the program panics when it reaches one. Until it can, return an [optional value](/language/optionals#return-an-optional-value) when something goes wrong.
+</Warning>
+
+Declare an error at the top level, with any data it carries. `raise` ends the action with that error:
+
+```cant withdraw.cant
+error InsufficientFunds
+    data
+        shortfall: NUMBER
+
+action Withdraw(balance: NUMBER, amount: NUMBER): NUMBER raises InsufficientFunds
+    body
+        if amount > balance
+            raise InsufficientFunds(shortfall := amount - balance)
+        return balance - amount
+```
+
+`pass` hands on an error you've already checked for, which is useful when you want to do something first, such as log it:
+
+```cant checkout.cant
+import Console
+
+error InsufficientFunds
+
+action Withdraw(balance: NUMBER, amount: NUMBER): NUMBER raises InsufficientFunds
+    body
+        if amount > balance
+            raise InsufficientFunds
+        return balance - amount
+
+action Checkout(balance: NUMBER, price: NUMBER): NUMBER raises InsufficientFunds
+    body
+        left := Withdraw(balance, amount := price)
+        if left instanceOf InsufficientFunds
+            Console::warn("Payment refused")
+            pass left
+        return left
+```

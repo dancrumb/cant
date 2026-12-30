@@ -1,0 +1,144 @@
+---
+title: "Build a guessing game"
+sidebarTitle: "Guessing game"
+description: "Build a small game step by step, using loops, input, random numbers and errors."
+---
+
+In this tutorial, you'll build a game. The program picks a number from 1 to 100, and tells you whether each guess is too high or too low.
+
+Do the [quickstart](/quickstart) first if you haven't written any Cant.
+
+<Steps>
+  <Step title="Pick a number">
+    Create `guess.cant`:
+
+    ```cant guess.cant
+    import IO
+    import Math
+
+    const MAX_NUMBER := 100
+
+    action Play(): VOID
+        body
+            target := ignore Math::randomWhole(low := 1, high := MAX_NUMBER)
+            IO::write("I picked ${target}\n")
+
+    trigger Play on Start
+    ```
+
+    Run it a few times with `cant run guess.cant`, and you'll see different numbers.
+
+    `randomWhole` can give an error, `InvalidRange`, when `low` is above `high`. Here that can't happen, so `ignore` says you don't expect it. If you were wrong, the program would stop with a message.
+  </Step>
+  <Step title="Read a guess">
+    A guess arrives as text, and might not be a number. Put that work in an action of its own, above `Play`, and import `Conversion`:
+
+    ```cant guess.cant
+    import IO
+    import Math
+    import Conversion
+
+    const MAX_NUMBER := 100
+
+    // The player's guess, or NOTHING when they want to stop.
+    action ReadGuess(): NUMBER? raises IO::StreamError
+        body
+            while true
+                IO::write("Your guess: ")
+                line := IO::readline()
+                if isEmpty line or line == ""
+                    return NOTHING
+                guess := Conversion::textToNumber(line)
+                if guess instanceOf ERROR
+                    IO::write("That isn't a number.\n")
+                    continue
+                return guess
+
+    action Play(): VOID
+        body
+            target := ignore Math::randomWhole(low := 1, high := MAX_NUMBER)
+            IO::write("I picked ${target}\n")
+
+    trigger Play on Start
+    ```
+
+    Three things are new:
+
+    - `NUMBER?` means the action returns a number or `NOTHING`.
+    - `raises IO::StreamError` leaves that error to whoever calls `ReadGuess`. If reading fails, `ReadGuess` ends when it uses `line`, and its caller gets the error.
+    - `guess instanceOf ERROR` catches any error `textToNumber` can give. `continue` goes back to the top of the loop to ask again.
+  </Step>
+  <Step title="Compare the guess">
+    Now make `Play` loop until the guess is right. This is the finished program:
+
+    ```cant guess.cant
+    import IO
+    import Math
+    import Conversion
+
+    const MAX_NUMBER := 100
+
+    // The player's guess, or NOTHING when they want to stop.
+    action ReadGuess(): NUMBER? raises IO::StreamError
+        body
+            while true
+                IO::write("Your guess: ")
+                line := IO::readline()
+                if isEmpty line or line == ""
+                    return NOTHING
+                guess := Conversion::textToNumber(line)
+                if guess instanceOf ERROR
+                    IO::write("That isn't a number.\n")
+                    continue
+                return guess
+
+    action Play(): NUMBER
+        body
+            target := ignore Math::randomWhole(low := 1, high := MAX_NUMBER)
+            IO::write("I'm thinking of a number from 1 to ${MAX_NUMBER}.\n")
+            while true
+                guess := ReadGuess()
+                if guess instanceOf IO::StreamError
+                    return 1
+                if isEmpty guess
+                    IO::write("It was ${target}. Bye!\n")
+                    return 0
+                if guess > target
+                    IO::write("Too high.\n")
+                else if guess < target
+                    IO::write("Too low.\n")
+                else
+                    IO::write("You got it!\n")
+                    return 0
+
+    trigger Play on Start
+    ```
+
+    `Play` now returns a `NUMBER`. Because a `Start` trigger runs it, that number is the program's exit code: 0 when all went well, and 1 when reading failed.
+  </Step>
+  <Step title="Play it">
+    ```sh
+    cant run guess.cant
+    ```
+
+    A game looks something like this:
+
+    ```text
+    I'm thinking of a number from 1 to 100.
+    Your guess: 50
+    Too high.
+    Your guess: lots
+    That isn't a number.
+    Your guess: 25
+    You got it!
+    ```
+
+    Press Enter without typing anything to give up.
+  </Step>
+</Steps>
+
+## Things to try
+
+- Reject guesses below 1 or above `MAX_NUMBER`, with a message of their own.
+- Start a new game after a win, rather than ending the program.
+- Give `Play` a `max` parameter, and set it from the trigger's `arguments`.

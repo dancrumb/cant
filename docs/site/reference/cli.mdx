@@ -1,0 +1,61 @@
+---
+title: "The cant command"
+sidebarTitle: "Command line"
+description: "Check, run, format and build programs."
+---
+
+| Command | What it does |
+| --- | --- |
+| `cant run <file>` | Checks a program, then runs it |
+| `cant check <files...>` | Reports every problem, without running anything |
+| `cant fmt <files...>` | Formats files |
+| `cant build <file>` | Compiles a program to a file you can run later |
+| `cant version` | Prints the version |
+
+Add `--help` to any command to see its options.
+
+## cant run
+
+```sh
+cant run hello.cant
+```
+
+Give it the file that has your `Start` trigger. It also takes a compiled program from `cant build`.
+
+The exit code is the number that your `Start` action returns, or 0 if it returns `VOID`. It's 1 if the program doesn't compile, panics or ends with an error, and 2 if the file can't be read.
+
+## cant check
+
+```sh
+cant check hello.cant
+```
+
+Checks each file and everything it imports. It exits with 0 if there are no problems, 1 if there are some, and 2 if a file can't be read.
+
+## cant fmt
+
+| Option | What it does |
+| --- | --- |
+| None | Prints the formatted code, and leaves the file alone |
+| `--write`, `-w` | Rewrites the files |
+| `--check` | Lists files that need formatting, and exits with 1 if there are any |
+
+```sh
+cant fmt --write hello.cant
+```
+
+## cant build
+
+```sh
+cant build hello.cant
+cant run hello.compiled.json
+```
+
+Writes the compiled program, and a source map next to it so that messages can point at your code.
+
+| Option | What it does |
+| --- | --- |
+| `--output <file>`, `-o` | Chooses where to write the compiled program |
+| `--no-source-map` | Leaves out the source map |
+
+Build and run with the same version of Cant.
