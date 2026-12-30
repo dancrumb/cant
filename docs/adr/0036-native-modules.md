@@ -202,6 +202,7 @@ Native code runs with everything the interpreter's Node.js process can do, outsi
 ## Deferred
 
 - **Entities.** An entity type can't appear in a native action's signature for now, as a parameter, a return type, or inside a collection or model, until the keywords for creating, loading and saving entities are specified ([ADR 0022](0022-entities.md)). Using one is a compile-time error.
+- **Secrets.** `SECRET` can't appear in a native action's signature for now ([ADR 0049](0049-secrets.md)). Using it is a compile-time error.
 - **`@subject` and other context.** A native action is given only its arguments, not `@subject` ([ADR 0024](0024-built-in-values.md)). An action that needs to know the subject receives what it needs as an argument.
 - **Trigger sources and built-in keywords.** Whether a native module can provide trigger sources ([ADR 0025](0025-trigger-sources.md)) or built-in keywords ([ADR 0015](0015-files.md)) is left for later.
 - **Calling back into Cant.** Native code can't call Cant actions. That waits for Cant to have lambdas or functions ([ADR 0021](0021-collections.md)).

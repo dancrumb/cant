@@ -10,10 +10,12 @@ const here = dirname(fileURLToPath(import.meta.url));
 const cli = join(here, 'cli.js');
 const examples = join(here, '..', '..', '..', 'examples');
 
-const cant = (...args: string[]): { status: number | null; stdout: string; stderr: string } => {
-  const { status, stdout, stderr } = spawnSync(process.execPath, [cli, ...args], { encoding: 'utf8' });
+const cantWith = (env: Record<string, string>, ...args: string[]): { status: number | null; stdout: string; stderr: string } => {
+  const { status, stdout, stderr } = spawnSync(process.execPath, [cli, ...args], { encoding: 'utf8', env: { ...process.env, ...env } });
   return { status, stdout, stderr };
 };
+
+const cant = (...args: string[]): { status: number | null; stdout: string; stderr: string } => cantWith({}, ...args);
 
 test('runs the hello world example', () => {
   assert.deepEqual(cant('run', join(examples, 'hello-world.cant')), { status: 0, stdout: 'Hello World', stderr: '' });
@@ -77,4 +79,47 @@ test('gives an error an action defers to its caller, or to the trigger', () => {
 test("prints the package's version", () => {
   const { version } = JSON.parse(readFileSync(join(here, '..', 'package.json'), 'utf8')) as { version: string };
   assert.deepEqual(cant('version'), { status: 0, stdout: `cant ${version}\n`, stderr: '' });
+});
+
+test('runs a program with secrets, from its source and once it is built', () => {
+  const directory = mkdtempSync(join(tmpdir(), 'cant-cli-'));
+  const entry = join(directory, 'secrets.cant');
+  const compiled = join(directory, 'secrets.compiled.json');
+  writeFileSync(join(directory, 'vault.mjs'), 'export const Vault = { get: async (name) => `${name}-from-vault` };\n');
+  writeFileSync(
+    entry,
+    [
+      'import IO',
+      'import cant::Secrets',
+      'model Login',
+      '    user: TEXT',
+      '    port: NUMBER',
+      '    host?: TEXT := "localhost"',
+      'secretsStore Env from Secrets::Environment',
+      'secretsStore Vault from "./vault.mjs"',
+      'secret CANT_LOGIN: Login from Env',
+      'secret API_KEY from Vault',
+      'action Show(login: SECRET(Login), key?: SECRET := API_KEY): VOID',
+      '    body',
+      '        plain := reveal login',
+      '        ignore IO::write("${plain.user}@${plain.host}:${plain.port} ${reveal key}")',
+      'action Main(): VOID',
+      '    body',
+      '        Show(CANT_LOGIN)',
+      'trigger Main on Start',
+      '',
+    ].join('\n'),
+  );
+  const env = { CANT_LOGIN: '{"user":"ada","port":5432}' };
+  const expected = { status: 0, stdout: 'ada@localhost:5432 API_KEY-from-vault', stderr: '' };
+  assert.deepEqual(cantWith(env, 'run', entry), expected);
+
+  // Building needs no secrets, and what it writes holds none.
+  assert.equal(cantWith(env, 'build', entry).status, 0);
+  assert.doesNotMatch(readFileSync(compiled, 'utf8'), /5432|from-vault/);
+  assert.deepEqual(cantWith(env, 'run', compiled), expected);
+
+  const { status, stdout, stderr } = cantWith({ CANT_LOGIN: '{"user":"hunter2"}' }, 'run', entry);
+  assert.deepEqual({ status, stdout }, { status: 1, stdout: '' });
+  assert.equal(stderr, "panic: The program can't start, because a secret can't be read:\n  CANT_LOGIN (secrets.cant:9:1): its field port is missing.\n");
 });

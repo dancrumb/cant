@@ -69,6 +69,8 @@ const SYMBOL_KINDS: Partial<Record<string, SymbolKind>> = {
   entity: SymbolKind.Class,
   errorDeclaration: SymbolKind.Event,
   const: SymbolKind.Constant,
+  secretsStore: SymbolKind.Object,
+  secret: SymbolKind.Key,
   trigger: SymbolKind.Event,
   permissions: SymbolKind.Key,
   relation: SymbolKind.Interface,
@@ -77,7 +79,9 @@ const SYMBOL_KINDS: Partial<Record<string, SymbolKind>> = {
 };
 
 const describeKind = (symbol: ModuleSymbol): string =>
-  symbol.kind === 'action' ? 'action' : symbol.kind === 'const' ? 'constant' : (symbol.typeKind ?? 'type');
+  symbol.kind === 'type'
+    ? (symbol.typeKind ?? 'type')
+    : { action: 'action', const: 'constant', secret: 'secret', secretsStore: 'secrets store' }[symbol.kind];
 
 /** The most lines of a declaration a hover shows. */
 const HOVER_LINES = 12;
@@ -376,6 +380,8 @@ continue;
           break;
         case 'entity':
         case 'const':
+        case 'secretsStore':
+        case 'secret':
         case 'namespace':
           symbols.push(symbol(declaration.name.value, declaration.name.position));
           break;
@@ -438,7 +444,7 @@ add({ label: prefix(namespace) + name, kind: CompletionItemKind.Class });
       for (const name of declared.actions.keys()) {
 add({ label: prefix(namespace) + name, kind: CompletionItemKind.Function });
 }
-      for (const name of declared.constants.keys()) {
+      for (const name of [...declared.constants.keys(), ...declared.secrets.keys(), ...declared.stores.keys()]) {
 add({ label: prefix(namespace) + name, kind: CompletionItemKind.Constant });
 }
     }
@@ -453,9 +459,9 @@ add({ label: prefix(namespace) + name, kind: CompletionItemKind.Constant });
           kind:
             symbol.kind === 'action'
               ? CompletionItemKind.Function
-              : symbol.kind === 'const'
-                ? CompletionItemKind.Constant
-                : CompletionItemKind.Class,
+              : symbol.kind === 'type'
+                ? CompletionItemKind.Class
+                : CompletionItemKind.Constant,
           detail: symbol.module,
         });
       }

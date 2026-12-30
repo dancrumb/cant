@@ -169,8 +169,18 @@ export interface GenericType extends Node {
   arguments: TypeRef[];
 }
 
-/** A type: a base type, `UNKNOWN`, an inline enum, a collection type, a generic type, or a named type. */
-export type TypeRef = BaseType | UnknownType | EnumType | ArrayType | MapType | SetType | GenericType | Name;
+/**
+ * `SECRET(T)`, or `SECRET`, which means `SECRET(TEXT)` (docs/adr/0049-secrets.md). The parser
+ * leaves `valueType` out rather than filling it in.
+ */
+export interface SecretType extends Node {
+  type: 'secretType';
+  position: Position;
+  valueType?: TypeRef;
+}
+
+/** A type: a base type, `UNKNOWN`, `SECRET`, an inline enum, a collection type, a generic type, or a named type. */
+export type TypeRef = BaseType | UnknownType | EnumType | ArrayType | MapType | SetType | SecretType | GenericType | Name;
 
 /** `ERROR`, the type of every error, on the right of `instanceOf` (docs/adr/0023-error-handling.md). */
 export interface ErrorType extends Node {
@@ -212,9 +222,9 @@ export interface CallExpression extends Node {
   arguments: Argument[];
 }
 
-export type UnaryOperator = '!' | '-' | 'isEmpty' | 'ignore';
+export type UnaryOperator = '!' | '-' | 'isEmpty' | 'ignore' | 'reveal';
 
-/** `!a`, `-a`, `isEmpty a`, `ignore a`. */
+/** `!a`, `-a`, `isEmpty a`, `ignore a`, `reveal a`. */
 export interface UnaryExpression extends Node {
   type: 'unary';
   position: Position;
@@ -768,6 +778,29 @@ export interface ConstDeclaration extends Node {
   value: Expression;
 }
 
+// ----- Secrets: docs/adr/0049-secrets.md -----
+
+/** `secretsStore Vault from "./vault.js"` or `secretsStore Env from Secrets::Environment` */
+export interface SecretsStoreDeclaration extends Node {
+  type: 'secretsStore';
+  position: Position;
+  exported?: true;
+  name: Identifier;
+  /** The file that implements it, without interpolations, or another store, which it is the same as. */
+  implementation: StringLiteral | Name;
+}
+
+/** `secret DB_LOGIN: DbLogin from Vault` */
+export interface SecretDeclaration extends Node {
+  type: 'secret';
+  position: Position;
+  exported?: true;
+  name: Identifier;
+  /** Its declared type; without it, the secret is `TEXT`. */
+  valueType?: TypeRef;
+  store: Name;
+}
+
 // ----- Programs -----
 
 export type Declaration =
@@ -782,7 +815,9 @@ export type Declaration =
   | ModelDeclaration
   | EntityDeclaration
   | ErrorDeclaration
-  | ConstDeclaration;
+  | ConstDeclaration
+  | SecretsStoreDeclaration
+  | SecretDeclaration;
 
 export interface Program extends Parent {
   type: 'program';

@@ -12,6 +12,8 @@ import type {
   Program,
   ReExport,
   RelationDeclaration,
+  SecretDeclaration,
+  SecretsStoreDeclaration,
   TriggerDeclaration,
 } from '@dancrumb/cant-shared';
 import type { Position } from 'unist';
@@ -24,8 +26,11 @@ export const MAIN_NAMESPACE = '__main__';
 /** A declaration that types can name: an enum, a model, an entity or an error. */
 export type TypeDeclaration = EnumDeclaration | ModelDeclaration | EntityDeclaration | ErrorDeclaration;
 
+/** A declaration that gives a top-level name its meaning. */
+export type NamedDeclaration = TypeDeclaration | ActionDeclaration | ConstDeclaration | SecretsStoreDeclaration | SecretDeclaration;
+
 /** A declaration a module can export, or a re-export (docs/adr/0006-imports.md). */
-export type ExportedDeclaration = TypeDeclaration | ActionDeclaration | ConstDeclaration | ReExport;
+export type ExportedDeclaration = NamedDeclaration | ReExport;
 
 /** The names a module declares in one namespace. */
 export interface NamespaceSymbols {
@@ -34,6 +39,9 @@ export interface NamespaceSymbols {
   types: Map<string, TypeDeclaration>;
   actions: Map<string, ActionDeclaration>;
   constants: Map<string, ConstDeclaration>;
+  /** Secrets and the stores they come from (docs/adr/0049-secrets.md). */
+  secrets: Map<string, SecretDeclaration>;
+  stores: Map<string, SecretsStoreDeclaration>;
 }
 
 /**
@@ -63,15 +71,18 @@ export interface CollectedDeclarations {
   diagnostics: Diagnostic[];
 }
 
-const KIND: Record<TypeDeclaration['type'], string> = {
+const KIND: Record<NamedDeclaration['type'], string> = {
+  action: 'an action',
+  const: 'a constant',
+  secret: 'a secret',
+  secretsStore: 'a secrets store',
   enumDeclaration: 'an enum',
   model: 'a model',
   entity: 'an entity',
   errorDeclaration: 'an error',
 };
 
-const describe = (declaration: TypeDeclaration | ActionDeclaration | ConstDeclaration): string =>
-  declaration.type === 'action' ? 'an action' : declaration.type === 'const' ? 'a constant' : KIND[declaration.type];
+const describe = (declaration: NamedDeclaration): string => KIND[declaration.type];
 
 const line = (position: Position): string => `line ${String(position.start.line)}`;
 
@@ -82,6 +93,7 @@ const line = (position: Position): string => `line ${String(position.start.line)
  * - two types with the same name in a namespace (docs/adr/0013-enums.md, 0023, 0027);
  * - two actions with the same name in a namespace;
  * - a constant with the same name as an action, a type or another constant (docs/adr/0034-top-level-constants.md);
+ * - a secret with the same name as anything else, and two secrets stores with the same name (docs/adr/0049-secrets.md);
  * - two exported symbols with the same name (docs/adr/0006-imports.md);
  * - inside a declaration: two parameters, model fields or error data fields with the same name,
  *   two enum members with the same name or value, two roles with the same name, and more than
@@ -104,7 +116,7 @@ export function collectDeclarations(program: Program): CollectedDeclarations {
   const namespaceNamed = (name: string): NamespaceSymbols => {
     let namespace = namespaces.get(name);
     if (namespace === undefined) {
-      namespace = { name, types: new Map(), actions: new Map(), constants: new Map() };
+      namespace = { name, types: new Map(), actions: new Map(), constants: new Map(), secrets: new Map(), stores: new Map() };
       namespaces.set(name, namespace);
     }
     return namespace;
@@ -164,6 +176,18 @@ addExport(declaration.name, declaration);
 addExport(declaration.name, declaration);
 }
         break;
+      case 'secret':
+        addSecret(current, declaration, diagnostics);
+        if (declaration.exported === true) {
+          addExport(declaration.name, declaration);
+        }
+        break;
+      case 'secretsStore':
+        addStore(current, declaration, diagnostics);
+        if (declaration.exported === true) {
+          addExport(declaration.name, declaration);
+        }
+        break;
       case 'enumDeclaration':
       case 'model':
       case 'entity':
@@ -182,8 +206,8 @@ addExport(declaration.name, declaration);
 
 const clash = (
   name: Identifier,
-  declaration: TypeDeclaration | ActionDeclaration | ConstDeclaration,
-  earlier: TypeDeclaration | ActionDeclaration | ConstDeclaration,
+  declaration: NamedDeclaration,
+  earlier: NamedDeclaration,
   namespace: NamespaceSymbols,
   rule: string,
 ): Diagnostic =>
@@ -195,12 +219,19 @@ const clash = (
 
 const capitalise = (text: string): string => text.charAt(0).toUpperCase() + text.slice(1);
 
+/** The constant or secret with a name, which nothing else in its namespace can have (docs/adr/0034-top-level-constants.md, 0049). */
+const valueNamed = (namespace: NamespaceSymbols, name: string): NamedDeclaration | undefined =>
+  namespace.constants.get(name) ?? namespace.secrets.get(name);
+
+const anythingNamed = (namespace: NamespaceSymbols, name: string): NamedDeclaration | undefined =>
+  valueNamed(namespace, name) ?? namespace.actions.get(name) ?? namespace.types.get(name) ?? namespace.stores.get(name);
+
 function addType(namespace: NamespaceSymbols, declaration: TypeDeclaration, diagnostics: Diagnostic[]): void {
   const name = declaration.name.value;
-  const earlier = namespace.types.get(name) ?? namespace.constants.get(name);
+  const earlier = namespace.types.get(name) ?? valueNamed(namespace, name);
   if (earlier !== undefined) {
     diagnostics.push(
-      clash(declaration.name, declaration, earlier, namespace, 'Enums, models, entities, errors and constants share one set of names in a namespace.'),
+      clash(declaration.name, declaration, earlier, namespace, 'Enums, models, entities, errors, constants and secrets share one set of names in a namespace.'),
     );
     return;
   }
@@ -209,7 +240,7 @@ function addType(namespace: NamespaceSymbols, declaration: TypeDeclaration, diag
 
 function addAction(namespace: NamespaceSymbols, declaration: ActionDeclaration, diagnostics: Diagnostic[]): void {
   const name = declaration.name.value;
-  const earlier = namespace.actions.get(name) ?? namespace.constants.get(name);
+  const earlier = namespace.actions.get(name) ?? valueNamed(namespace, name);
   if (earlier !== undefined) {
     diagnostics.push(clash(declaration.name, declaration, earlier, namespace, 'Each action in a namespace needs its own name.'));
     return;
@@ -219,7 +250,7 @@ function addAction(namespace: NamespaceSymbols, declaration: ActionDeclaration, 
 
 function addConstant(namespace: NamespaceSymbols, declaration: ConstDeclaration, diagnostics: Diagnostic[]): void {
   const name = declaration.name.value;
-  const earlier = namespace.constants.get(name) ?? namespace.actions.get(name) ?? namespace.types.get(name);
+  const earlier = anythingNamed(namespace, name);
   if (earlier !== undefined) {
     diagnostics.push(
       clash(declaration.name, declaration, earlier, namespace, "A constant's name must be unique among the names in its namespace."),
@@ -227,6 +258,26 @@ function addConstant(namespace: NamespaceSymbols, declaration: ConstDeclaration,
     return;
   }
   namespace.constants.set(name, declaration);
+}
+
+function addSecret(namespace: NamespaceSymbols, declaration: SecretDeclaration, diagnostics: Diagnostic[]): void {
+  const name = declaration.name.value;
+  const earlier = anythingNamed(namespace, name);
+  if (earlier !== undefined) {
+    diagnostics.push(clash(declaration.name, declaration, earlier, namespace, "A secret's name must be unique among the names in its namespace."));
+    return;
+  }
+  namespace.secrets.set(name, declaration);
+}
+
+function addStore(namespace: NamespaceSymbols, declaration: SecretsStoreDeclaration, diagnostics: Diagnostic[]): void {
+  const name = declaration.name.value;
+  const earlier = namespace.stores.get(name) ?? valueNamed(namespace, name);
+  if (earlier !== undefined) {
+    diagnostics.push(clash(declaration.name, declaration, earlier, namespace, 'Each secrets store in a namespace needs its own name.'));
+    return;
+  }
+  namespace.stores.set(name, declaration);
 }
 
 /** Report every name after the first that repeats an earlier one. */

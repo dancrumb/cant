@@ -158,3 +158,12 @@ test("checks imports of cant:: modules against the stdlib of the Cant that runs 
   workspace.set('file:///repo/packages/compiler/stdlib/IO.cant', `${io}\nexport action shout(message: TEXT): VOID\n    native "./IO.js"`);
   assert.deepEqual(workspace.diagnostics().get(example), []);
 });
+
+test('knows secrets and their stores', () => {
+  const workspace = open('secretsStore Vault from "./vault.js"', 'secret KEY from Vault', 'action A(): TEXT', '    body', '        return reveal KEY');
+  assert.deepEqual(workspace.diagnostics().get(MAIN), []);
+  assert.equal(hoverText(workspace.hover(MAIN, { line: 4, character: 23 })), '(secret) KEY\n\n```cant\nsecret KEY from Vault\n```');
+  assert.deepEqual(workspace.definition(MAIN, { line: 1, character: 17 })?.range.start, { line: 0, character: 13 });
+  assert.deepEqual(workspace.symbols(MAIN).map(({ name }) => name), ['Vault', 'KEY', 'A']);
+  assert.ok(workspace.completions(MAIN, { line: 4, character: 22 }).some(({ label }) => label === 'KEY'));
+});

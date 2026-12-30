@@ -1,8 +1,6 @@
 import { join, resolve as resolvePath } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import type {
-  ActionDeclaration,
-  ConstDeclaration,
   Identifier,
   ImportDeclaration,
   Name,
@@ -10,7 +8,7 @@ import type {
   StringLiteral,
 } from '@dancrumb/cant-shared';
 import { check } from './check.ts';
-import { MAIN_NAMESPACE, type ModuleSymbols, type TypeDeclaration } from './declarations.ts';
+import { MAIN_NAMESPACE, type ModuleSymbols, type NamedDeclaration, type NamespaceSymbols, type TypeDeclaration } from './declarations.ts';
 import { error, type Diagnostic } from './diagnostic.ts';
 import type { Host } from './host.ts';
 import { findManifest, MANIFEST, type Manifest } from './manifest.ts';
@@ -18,7 +16,7 @@ import type { Type } from './types.ts';
 import { EMBEDDED_STANDARD_LIBRARY, isStandardFile, isStandardPath, standardPath, type StandardLibrary } from './stdlib.ts';
 
 /** What a declared name is (docs/adr/0006-imports.md lists the constructs a module can export). */
-export type SymbolKind = 'type' | 'action' | 'const';
+export type SymbolKind = 'type' | 'action' | 'const' | 'secret' | 'secretsStore';
 
 /**
  * The kinds of type a name can be: a declaration's, or one of the internal types that only
@@ -36,7 +34,7 @@ export interface ModuleSymbol {
   /** The file that declares it, or the standard library module, such as `cant::Errors`. */
   module: string;
   /** Its declaration, unless it comes from the standard library. */
-  declaration?: TypeDeclaration | ActionDeclaration | ConstDeclaration;
+  declaration?: NamedDeclaration;
   /** For an internal type, or a type parameter, the type it is (docs/adr/0036-native-modules.md). */
   internal?: Type;
 }
@@ -109,19 +107,20 @@ const nameOf = (name: Name): Identifier => (name.type === 'qualifiedIdentifier' 
 
 export const symbolOf = (
   module: string,
-  declaration: TypeDeclaration | ActionDeclaration | ConstDeclaration,
+  declaration: NamedDeclaration,
 ): ModuleSymbol =>
-  declaration.type === 'action'
-    ? { kind: 'action', name: declaration.name.value, module, declaration }
-    : declaration.type === 'const'
-      ? { kind: 'const', name: declaration.name.value, module, declaration }
-      : { kind: 'type', typeKind: TYPE_KIND[declaration.type], name: declaration.name.value, module, declaration };
+  declaration.type === 'action' || declaration.type === 'const' || declaration.type === 'secret' || declaration.type === 'secretsStore'
+    ? { kind: declaration.type, name: declaration.name.value, module, declaration }
+    : { kind: 'type', typeKind: TYPE_KIND[declaration.type], name: declaration.name.value, module, declaration };
 
 /** Whether two symbols are the same declaration, reached by different imports. */
 const sameSymbol = (a: ModuleSymbol, b: ModuleSymbol): boolean => a.module === b.module && a.name === b.name && a.kind === b.kind;
 
-/** Whether two symbols can't share a name in one namespace: constants clash with everything (docs/adr/0034-top-level-constants.md). */
-const clashes = (a: SymbolKind, b: SymbolKind): boolean => a === b || a === 'const' || b === 'const';
+/** Whether a symbol is a value, whose name nothing else in its namespace can have. */
+const isValue = (kind: SymbolKind): boolean => kind === 'const' || kind === 'secret';
+
+/** Whether two symbols can't share a name in one namespace: constants and secrets clash with everything (docs/adr/0034-top-level-constants.md, 0049). */
+const clashes = (a: SymbolKind, b: SymbolKind): boolean => a === b || isValue(a) || isValue(b);
 
 /**
  * Load a program: the entry module, and every module it imports, directly or not. Each module is
@@ -390,29 +389,28 @@ return undefined;
   return fileURLToPath(new URL(url, pathToFileURL(modulePath)));
 }
 
+/** Every declaration of `name` in a namespace: a type, then an action, a constant, a secret and a store. */
+const declarationsNamed = (declared: NamespaceSymbols | undefined, name: string): NamedDeclaration[] =>
+  [
+    declared?.types.get(name),
+    declared?.actions.get(name),
+    declared?.constants.get(name),
+    declared?.secrets.get(name),
+    declared?.stores.get(name),
+  ].filter((declaration) => declaration !== undefined);
+
 /** The module's own declaration of `name` in `namespace` that a symbol of `kind` would clash with. */
 function localSymbol(module: Module, namespace: string, name: string, kind: SymbolKind): ModuleSymbol | undefined {
   const declared = module.symbols?.namespaces.get(namespace);
   if (declared === undefined) {
 return undefined;
 }
-  const candidates = [
-    declared.types.get(name),
-    declared.actions.get(name),
-    declared.constants.get(name),
-  ].filter((declaration) => declaration !== undefined);
-  return candidates.map((declaration) => symbolOf(module.path, declaration)).find((symbol) => clashes(symbol.kind, kind));
+  return declarationsNamed(declared, name).map((declaration) => symbolOf(module.path, declaration)).find((symbol) => clashes(symbol.kind, kind));
 }
 
 /** Every symbol `name` could mean in `namespace` of `module`: its own declarations, then imported ones. */
 export function symbolsNamed(module: Module, namespace: string, name: string): ModuleSymbol[] {
-  const found: ModuleSymbol[] = [];
-  const declared = module.symbols?.namespaces.get(namespace);
-  for (const declaration of [declared?.types.get(name), declared?.actions.get(name), declared?.constants.get(name)]) {
-    if (declaration !== undefined) {
-found.push(symbolOf(module.path, declaration));
-}
-  }
+  const found = declarationsNamed(module.symbols?.namespaces.get(namespace), name).map((declaration) => symbolOf(module.path, declaration));
   const entry = module.imported.get(namespace)?.get(name);
   const imported = entry?.clashing === undefined ? entry?.symbol : undefined;
   if (imported !== undefined && !found.some((symbol) => clashes(symbol.kind, imported.kind))) {

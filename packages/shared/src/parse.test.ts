@@ -1392,3 +1392,45 @@ test('parses type parameters and generic types, which only the standard library 
   // `<` after a name in an expression is still a comparison.
   assert.doesNotThrow(() => parse(['action A(): VOID', '    body', '        x := a < b', '        y := v instanceOf Foo'].join('\n')));
 });
+
+test('parses secrets, secrets stores and SECRET types', () => {
+  const [env, vault, key, login] = withoutPositions(
+    parse(
+      [
+        'secretsStore Env from Secrets::Environment',
+        'export secretsStore Vault from "./vault.js"',
+        'secret STRIPE_KEY from Env',
+        'export secret DB_LOGIN: DbLogin from stores::Vault',
+      ].join('\n'),
+    ).children,
+  ) as unknown[];
+  assert.deepEqual(env, { type: 'secretsStore', name: identifier('Env'), implementation: qualified('Secrets', 'Environment') });
+  assert.deepEqual(vault, {
+    type: 'secretsStore',
+    name: identifier('Vault'),
+    implementation: { type: 'string', parts: [{ type: 'text', value: './vault.js' }] },
+    exported: true,
+  });
+  assert.deepEqual(key, { type: 'secret', name: identifier('STRIPE_KEY'), store: identifier('Env') });
+  assert.deepEqual(login, {
+    type: 'secret',
+    name: identifier('DB_LOGIN'),
+    valueType: identifier('DbLogin'),
+    store: qualified('stores', 'Vault'),
+    exported: true,
+  });
+
+  const action = parse('action A(a: SECRET, b?: SECRET(DbLogin)): SECRET?\n    body\n        return a').children[0] as ActionDeclaration;
+  assert.deepEqual(withoutPositions(action.parameters.map((parameter) => parameter.valueType)), [
+    { type: 'secretType' },
+    { type: 'secretType', valueType: identifier('DbLogin') },
+  ]);
+  assert.throws(() => parse('secret KEY'), ParseError);
+  assert.throws(() => parse('secretsStore Env from "${path}"'), ParseError);
+});
+
+test('reserves reveal and SECRET, but not secret, secretsStore or from', () => {
+  parse('action A(from: TEXT): VOID\n    body\n        secret := from\n        secretsStore := secret');
+  assert.throws(() => parse('const reveal := 1'), ParseError);
+  assert.throws(() => parse('const SECRET := 1'), ParseError);
+});

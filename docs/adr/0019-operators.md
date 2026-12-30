@@ -33,6 +33,7 @@ The grammar below uses ISO/IEC 14977 EBNF, following the conventions of [ADR 000
 | `orElse` | `a orElse b` | The value inside the optional `a`, or `b` if `a` is empty | [ADR 0016](0016-handling-optional-values.md) |
 | `isEmpty` | `isEmpty a` | Whether the optional `a` holds `NOTHING`. `a` must be an optional | [ADR 0016](0016-handling-optional-values.md) |
 | `ignore` | `ignore a` | Marks a potential error in `a` as deliberately not handled | [ADR 0023](0023-error-handling.md) |
+| `reveal` | `reveal a` | The value that the `SECRET` `a` holds | [ADR 0049](0049-secrets.md) |
 | `!` | `!a` | Boolean not | Used in [ADR 0016](0016-handling-optional-values.md) |
 | `-` | `-a` | Negation | This ADR |
 | `**` | `a ** b` | Exponentiation: `a` to the power `b` | This ADR |
@@ -84,7 +85,7 @@ Operators are listed from the most tightly binding to the least.
 | 1 | `::` | Left | Settled ([ADR 0016](0016-handling-optional-values.md)) |
 | 2 | `.`, calls, `[ … ]` | Left | Settled ([ADR 0016](0016-handling-optional-values.md), [ADR 0021](0021-collections.md)) |
 | 3 | `orElse` | Left | Settled ([ADR 0016](0016-handling-optional-values.md)) |
-| 4 | `isEmpty`, `ignore`, `!`, unary `-` | Right (prefix) | Settled ([ADR 0023](0023-error-handling.md) adds `ignore`) |
+| 4 | `isEmpty`, `ignore`, `reveal`, `!`, unary `-` | Right (prefix) | Settled ([ADR 0023](0023-error-handling.md) adds `ignore`, [ADR 0049](0049-secrets.md) adds `reveal`) |
 | 5 | `**` | Right | Settled |
 | 6 | `*`, `/`, `%` | Left | Settled |
 | 7 | `+`, `-` | Left | Settled |
@@ -156,7 +157,7 @@ ComparisonOperator  = "==" | "!=" | "<" | "<=" | ">" | ">=" | InKeyword ;
 Additive            = Multiplicative, {("+" | "-"), Multiplicative} ;
 Multiplicative      = Power, {("*" | "/" | "%"), Power} ;
 Power               = Prefix, ["**", Power] ;
-Prefix              = (IsEmptyKeyword | IgnoreKeyword | "!" | "-"), Prefix
+Prefix              = (IsEmptyKeyword | IgnoreKeyword | RevealKeyword | "!" | "-"), Prefix
                     | Fallback ;
 Fallback            = Postfix, {OrElseKeyword, ["-"], Postfix} ;
 Postfix             = Primary, {Suffix} ;
@@ -192,7 +193,7 @@ BinaryLiteral       = "0", ("b" | "B"), BinaryDigit, {["_"], BinaryDigit} ;
 - `Power`'s operands are `Prefix` expressions, so a prefix operator applies to the operand, not the whole power: `-2 ** 2` is `(-2) ** 2`, and `2 ** -1` is allowed. Its right operand is itself a `Power`, which makes `**` right-associative.
 - `orElse`'s right operand can be negated, so `count orElse -1` and `offset orElse -step` are allowed, even though unary `-` otherwise binds more loosely than `orElse`. No other prefix operator is allowed there.
 - `Prefix` contains `Fallback`, so `isEmpty a orElse b` and `!a orElse b` apply the prefix operator to the result of `orElse`.
-- The three `Suffix` forms are member access ([ADR 0021](0021-collections.md)), calls ([ADR 0020](0020-action-parameters.md)) and indexing ([ADR 0021](0021-collections.md)). `Prefix` includes `isEmpty` ([ADR 0016](0016-handling-optional-values.md)) and `ignore` ([ADR 0023](0023-error-handling.md)).
+- The three `Suffix` forms are member access ([ADR 0021](0021-collections.md)), calls ([ADR 0020](0020-action-parameters.md)) and indexing ([ADR 0021](0021-collections.md)). `Prefix` includes `isEmpty` ([ADR 0016](0016-handling-optional-values.md)) `ignore` ([ADR 0023](0023-error-handling.md)) and `reveal` ([ADR 0049](0049-secrets.md)).
 - `QualifiedIdentifier` is a name in a namespace, `namespace::name` ([ADR 0005](0005-module-namespaces.md)), so `::` binds before any other operator.
 - `StringLiteral` comes from [ADR 0008](0008-strings.md), `BuiltIn` from [ADR 0009](0009-triggers.md), and `ArrayValue`, `ObjectValue` and `SetValue` from [ADR 0021](0021-collections.md). `NumberLiteral` and `BooleanLiteral` are defined above.
 - `NOTHING` is not a `Primary`, since it can only be written in a `return` ([ADR 0016](0016-handling-optional-values.md)).

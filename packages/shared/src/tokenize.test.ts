@@ -486,3 +486,17 @@ test('leaves comments out of the tokens', () => {
     [0],
   );
 });
+
+test('marks secret, secretsStore and from as keywords only in their declarations', () => {
+  assert.deepEqual(describeTokens('export secret KEY: Login from Env'), [
+    'keyword:export',
+    'keyword:secret',
+    'identifier:KEY',
+    'punctuation::',
+    'identifier:Login',
+    'keyword:from',
+    'identifier:Env',
+  ]);
+  assert.deepEqual(describeTokens('secretsStore from from "./x.js"'), ['keyword:secretsStore', 'identifier:from', 'keyword:from', 'string:"./x.js"']);
+  assert.deepEqual(describeTokens('    secret := reveal from'), ['identifier:secret', 'operator::=', 'operator:reveal', 'identifier:from']);
+});

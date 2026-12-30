@@ -153,7 +153,7 @@ return [own + 1, own + 1];
   return [own, own + 1]; // left-associative
 };
 
-const WORD_OPERATORS = new Set<Ast.UnaryOperator>(['isEmpty', 'ignore']);
+const WORD_OPERATORS = new Set<Ast.UnaryOperator>(['isEmpty', 'ignore', 'reveal']);
 
 class Printer {
   private readonly source: string;
@@ -266,6 +266,21 @@ class Printer {
           node.valueType === undefined ? [] : cat(text(': '), this.type(node.valueType)),
           text(' := '),
           this.expression(node.value),
+        );
+      case 'secretsStore':
+        return cat(
+          text(`${exported}secretsStore `, start),
+          this.name(node.name),
+          text(' from '),
+          node.implementation.type === 'string' ? this.slice(node.implementation) : this.name(node.implementation),
+        );
+      case 'secret':
+        return cat(
+          text(`${exported}secret `, start),
+          this.name(node.name),
+          node.valueType === undefined ? [] : cat(text(': '), this.type(node.valueType)),
+          text(' from '),
+          this.name(node.store),
         );
     }
   }
@@ -438,6 +453,8 @@ return [];
         return cat(text('{', start), this.type(node.valueType), text('}'));
       case 'setType':
         return cat(text('SET(', start), this.type(node.elementType), text(')'));
+      case 'secretType':
+        return node.valueType === undefined ? text('SECRET', start) : cat(text('SECRET(', start), this.type(node.valueType), text(')'));
       case 'genericType':
         return cat(this.name(node.name), text('<'), join(node.arguments.map((argument) => this.type(argument)), ', '), text('>'));
       case 'identifier':

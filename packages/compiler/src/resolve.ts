@@ -25,9 +25,10 @@ type Expected =
   | 'error'
   | 'model'
   | 'entity'
-  | 'action';
+  | 'action'
+  | 'secretsStore';
 
-const ALLOWED: Record<Exclude<Expected, 'action'>, readonly TypeKind[]> = {
+const ALLOWED: Record<Exclude<Expected, 'action' | 'secretsStore'>, readonly TypeKind[]> = {
   'value type': ['enum', 'model', 'entity'],
   type: ['enum', 'model', 'entity', 'error'],
   error: ['error'],
@@ -42,20 +43,26 @@ const ARTICLE: Record<Expected, string> = {
   model: 'a model',
   entity: 'an entity',
   action: 'an action',
+  secretsStore: 'a secrets store',
+};
+
+const KIND: Record<Exclude<ModuleSymbol['kind'], 'type'>, string> = {
+  action: 'an action',
+  const: 'a constant',
+  secret: 'a secret',
+  secretsStore: 'a secrets store',
 };
 
 const describeSymbol = (symbol: ModuleSymbol): string =>
-  symbol.kind === 'action'
-    ? 'an action'
-    : symbol.kind === 'const'
-      ? 'a constant'
-      : symbol.typeKind === 'enum' || symbol.typeKind === 'error' || symbol.typeKind === 'entity'
-        ? `an ${symbol.typeKind}`
-        : 'a model';
+  symbol.kind !== 'type'
+    ? KIND[symbol.kind]
+    : symbol.typeKind === 'enum' || symbol.typeKind === 'error' || symbol.typeKind === 'entity'
+      ? `an ${symbol.typeKind}`
+      : 'a model';
 
 const fits = (symbol: ModuleSymbol, expected: Expected): boolean =>
-  expected === 'action'
-    ? symbol.kind === 'action'
+  expected === 'action' || expected === 'secretsStore'
+    ? symbol.kind === expected
     : symbol.kind === 'type' && symbol.typeKind !== undefined && ALLOWED[expected].includes(symbol.typeKind);
 
 /** The names that declarations refer to, resolved to the symbols they mean. */
@@ -69,7 +76,10 @@ export type References = Map<Name, ModuleSymbol>;
  * - the errors in `raises` clauses, and in `raise` statements;
  * - the named `data` model of an error, and the models in an entity's `models` block;
  * - the entities at each end of a relation, and in `@subject is <type>`;
- * - the action each trigger runs.
+ * - the action each trigger runs;
+ * - the store of each secret, and the store that another store is (docs/adr/0049-secrets.md).
+ *
+ * It also reports a `SECRET` written where a value can't be one, and a secret that isn't `TEXT` or a model.
  *
  * Names in expressions that may be local, such as identifiers and calls in an action's body,
  * are resolved by `resolveBodies`, which knows the local scopes. Permissions' group kinds and
@@ -145,8 +155,43 @@ return;
   let typeParameters = new Map<string, ModuleSymbol>();
   const internal = (name: string, type: Type): ModuleSymbol => ({ kind: 'type', typeKind: 'internal', name, module: module.path, internal: type });
 
+  /** A secret is `TEXT`, or a model, which its store holds as JSON (docs/adr/0049-secrets.md). */
+  const resolveSecretValue = (type: TypeRef, namespace: string): void => {
+    resolveType(type, namespace);
+    const named = type.type === 'identifier' || type.type === 'qualifiedIdentifier';
+    const symbol = named ? references.get(type) : undefined;
+    // A name that wasn't found has been reported already, and so has a SECRET inside another.
+    const allowed = named ? symbol === undefined || symbol.typeKind === 'model' : type.type === 'secretType' || (type.type === 'baseType' && type.name === 'TEXT');
+    if (!allowed) {
+      report(error('secret-type', 'A secret can only be TEXT or a model.', type.position));
+    }
+  };
+
+  /** The type of a parameter or a return type, which are the only ones that can be a `SECRET` (docs/adr/0049-secrets.md). */
+  const resolveSignatureType = (type: TypeRef, namespace: string, native: boolean): void => {
+    if (type.type !== 'secretType') {
+      resolveType(type, namespace);
+      return;
+    }
+    if (native) {
+      report(error('misplaced-secret', "A native action can't take or return a SECRET yet. Take the value itself, and `reveal` it where the action is called.", type.position));
+    }
+    if (type.valueType !== undefined) {
+      resolveSecretValue(type.valueType, namespace);
+    }
+  };
+
   const resolveType = (type: TypeRef, namespace: string, expected: 'value type' | 'type' = 'value type'): void => {
     switch (type.type) {
+      case 'secretType':
+        report(
+          error(
+            'misplaced-secret',
+            "SECRET can only be the type of an action's parameter or its return type. A SECRET can't be held in a collection, a field, a constant or another SECRET, so that it can't be exposed with it.",
+            type.position,
+          ),
+        );
+        break;
       case 'identifier': {
         // Only the standard library can write type parameters and internal types
         // (docs/adr/0036-native-modules.md, docs/adr/0043-standard-library-generics.md).
@@ -259,11 +304,11 @@ resolveType(parameter.bound, namespace);
           );
         }
         for (const parameter of declaration.parameters) {
-          resolveType(parameter.valueType, namespace);
+          resolveSignatureType(parameter.valueType, namespace, declaration.native !== undefined);
           walk(parameter.defaultValue, namespace);
         }
         if (declaration.returnType.type !== 'voidType') {
-resolveType(declaration.returnType, namespace);
+resolveSignatureType(declaration.returnType, namespace, declaration.native !== undefined);
 }
         for (const name of declaration.raises) {
 if (name.type !== 'builtIn') {
@@ -272,7 +317,7 @@ resolve(name, namespace, 'error');
 }
         // The interpreter provides the standard library's implementations itself.
         if (declaration.native !== undefined && !standard) {
-checkNative(module, declaration.native, report);
+checkNative(module, declaration.native, "A native action's module", report);
 }
         // A type parameter only means something in its action's signature.
         typeParameters = new Map();
@@ -284,6 +329,19 @@ checkNative(module, declaration.native, report);
 resolveType(declaration.valueType, namespace);
 }
         walk(declaration.value, namespace);
+        break;
+      case 'secretsStore':
+        if (declaration.implementation.type !== 'string') {
+          resolve(declaration.implementation, namespace, 'secretsStore');
+        } else if (!standard) {
+          checkNative(module, declaration.implementation, "A secrets store's module", report);
+        }
+        break;
+      case 'secret':
+        if (declaration.valueType !== undefined) {
+          resolveSecretValue(declaration.valueType, namespace);
+        }
+        resolve(declaration.store, namespace, 'secretsStore');
         break;
       case 'model':
         for (const field of declaration.fields) {
@@ -324,10 +382,11 @@ resolve(model, namespace, 'model');
   }
 }
 
-/** A native action's module must be a local file (docs/adr/0031-module-resolution.md). */
+/** The module of a native action, or of a secrets store, must be a local file (docs/adr/0031-module-resolution.md). */
 function checkNative(
   module: Module,
   native: StringLiteral,
+  what: string,
   report: (diagnostic: Diagnostic) => void,
 ): void {
   const url = native.parts.map((part) => (part.type === 'text' ? part.value : '')).join('');
@@ -335,7 +394,7 @@ function checkNative(
     report(
       error(
         'remote-module',
-        `"${url}" isn't a local file. A native action's module must be read from a file, not a remote URL.`,
+        `"${url}" isn't a local file. ${what} must be read from a file, not a remote URL.`,
         native.position,
       ),
     );

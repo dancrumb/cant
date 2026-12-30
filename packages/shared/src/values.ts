@@ -76,6 +76,15 @@ return false;
 /** The instant a `DATE_TIME` literal's string names (docs/adr/0026-dates-and-times.md). */
 export const dateTimeMilliseconds = (text: string): number => Date.parse(text);
 
+/** A `DURATION` literal's string: days, then optionally `T` and hours, minutes and seconds, with at least one part. */
+const DURATION_TEXT = /^P(?=\d|T\d)(?:\d+D)?(?:T(?=\d)(?:\d+H)?(?:\d+M)?(?:\d+(?:\.\d{1,3})?S)?)?$/;
+
+/**
+ * Whether text is written as a `DURATION` literal's string is (docs/adr/0026-dates-and-times.md).
+ * The parser checks literals with it, and the interpreter a secret's JSON.
+ */
+export const isDurationText = (text: string): boolean => DURATION_TEXT.test(text);
+
 /**
  * A `DURATION` literal's length in milliseconds, so that equal durations written differently,
  * such as `PT60M` and `PT1H`, are the same value (docs/adr/0026-dates-and-times.md).

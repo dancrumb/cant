@@ -29,6 +29,7 @@ const program = (actions: Record<string, CompiledAction>, triggers: Partial<Comp
   types: {},
   actions: { 'cant::IO#write': WRITE, ...actions },
   constants: {},
+  secrets: {},
   relations: [],
   permissions: [],
   triggers: triggers.map((trigger) => ({ action: 'main.cant#Main', source: 'Start', parameters: {}, arguments: {}, assertions: [], position: at(1), ...trigger })),

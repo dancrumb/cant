@@ -5,6 +5,7 @@ import { checkEntities, type NavigationField } from './entities.ts';
 import { fileSystemHost, type Host } from './host.ts';
 import { loadProgram, type LoadedProgram } from './modules.ts';
 import { resolveNames, type References } from './resolve.ts';
+import { checkSecrets } from './secrets.ts';
 import { checkTypes, type TypeRecord } from './typecheck.ts';
 
 export interface CheckedProgram extends LoadedProgram {
@@ -29,6 +30,7 @@ export function checkProgram(entry: string, host: Host = fileSystemHost): Checke
   const names = resolveNames(program);
   const bodies = resolveBodies(program, names.references);
   const entities = checkEntities(program, names.references);
+  const secrets = checkSecrets(program, names.references);
   const types = checkTypes({ ...program, references: names.references, locals: bodies.locals, navigation: entities.navigation });
   const constants = checkConstants({ ...program, references: names.references, locals: bodies.locals });
   const diagnostics: Diagnostic[] = [
@@ -36,6 +38,7 @@ export function checkProgram(entry: string, host: Host = fileSystemHost): Checke
     ...names.diagnostics,
     ...bodies.diagnostics,
     ...entities.diagnostics,
+    ...secrets,
     ...types.diagnostics,
     ...constants,
   ];

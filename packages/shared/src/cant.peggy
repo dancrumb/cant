@@ -7,7 +7,7 @@
 
 {{
   import { u } from 'unist-builder';
-  import { isDateTimeText } from '../values.js';
+  import { isDateTimeText, isDurationText } from '../values.js';
 
   // Peggy's locations are unist positions plus a `source` field, which we leave out.
   function toPosition({ start, end }) {
@@ -53,10 +53,6 @@
   // Whether a `DATE_TIME` literal's string names a real instant (docs/adr/0026-dates-and-times.md).
   const isDateTime = isDateTimeText;
 
-  // A `DURATION` literal's string: days, then optionally `T` and hours, minutes and seconds,
-  // with at least one part (docs/adr/0026-dates-and-times.md).
-  const DURATION = /^P(?=\d|T\d)(?:\d+D)?(?:T(?=\d)(?:\d+H)?(?:\d+M)?(?:\d+(?:\.\d{1,3})?S)?)?$/;
-
   // The text of a string literal with no interpolations.
   const textOf = (literal) => literal.parts.map((part) => part.value).join('');
 
@@ -95,7 +91,10 @@ TopLevel
 // Triggers, `permissions` declarations and relations cannot be exported.
 ExportableDeclaration
   = exported:(@ExportKeyword __)?
-    declaration:(Action / EnumDeclaration / ModelDeclaration / Entity / ErrorDeclaration / ConstDeclaration) {
+    declaration:(
+      Action / EnumDeclaration / ModelDeclaration / Entity / ErrorDeclaration / ConstDeclaration
+      / SecretsStoreDeclaration / SecretDeclaration
+    ) {
       return exported === null
         ? declaration
         : { ...declaration, exported: true, position: toPosition(location()) };
@@ -217,6 +216,7 @@ TypeRef
   = BaseType
   / UnknownType
   / SetType
+  / SecretType
   / Enum
   / ArrayType
   / MapType
@@ -254,6 +254,12 @@ MapType
 SetType
   = SetKeyword _ "(" _ elementType:TypeRef _ ")" {
       return u('setType', { elementType, position: toPosition(location()) });
+    }
+
+// `SECRET(T)`, or `SECRET`, which means `SECRET(TEXT)` (docs/adr/0049-secrets.md).
+SecretType
+  = SecretTypeKeyword valueType:(_ "(" _ @TypeRef _ ")")? {
+      return u('secretType', { ...(valueType && { valueType }), position: toPosition(location()) });
     }
 
 // An inline enum (docs/adr/0013-enums.md).
@@ -613,6 +619,19 @@ ConstDeclaration
       return u('const', { name, ...(valueType && { valueType }), value, position: toPosition(location()) });
     }
 
+// ----- Secrets: docs/adr/0049-secrets.md -----
+
+// The implementation is a file, or another store, such as one a module exports.
+SecretsStoreDeclaration
+  = SecretsStoreKeyword __ name:Identifier __ FromKeyword __ implementation:(ConstantStringLiteral / Name) {
+      return u('secretsStore', { name, implementation, position: toPosition(location()) });
+    }
+
+SecretDeclaration
+  = SecretKeyword __ name:Identifier valueType:(_ ":" !"=" _ @TypeRef)? __ FromKeyword __ store:Name {
+      return u('secret', { name, ...(valueType && { valueType }), store, position: toPosition(location()) });
+    }
+
 // ----- Expressions: docs/adr/0019-operators.md -----
 
 // One rule per level of precedence, from the loosest to the tightest.
@@ -676,6 +695,7 @@ Prefix
 PrefixOperator
   = IsEmptyKeyword { return 'isEmpty'; }
   / IgnoreKeyword { return 'ignore'; }
+  / RevealKeyword { return 'reveal'; }
   / "!" !"=" { return '!'; }
   / "-" { return '-'; }
 
@@ -866,7 +886,7 @@ DateTimeLiteral "date and time"
 DurationLiteral "duration"
   = DurationKeyword _ "(" _ literal:ConstantStringLiteral _ ")" {
       const value = textOf(literal);
-      if (!DURATION.test(value)) {
+      if (!isDurationText(value)) {
         error(`"${value}" is not a valid DURATION: write an ISO 8601 duration in days, hours, minutes and seconds, such as "PT1H30M".`);
       }
       return u('duration', { value, position: toPosition(location()) });
@@ -969,6 +989,8 @@ Keyword
   / IsEmptyKeyword
   / InstanceOfKeyword
   / IgnoreKeyword
+  / SecretTypeKeyword
+  / RevealKeyword
 
 ImportKeyword      = "import"      !IdentifierPart
 NamespaceKeyword   = "namespace"   !IdentifierPart
@@ -1011,6 +1033,8 @@ OrElseKeyword      = "orElse"      !IdentifierPart
 IsEmptyKeyword     = "isEmpty"     !IdentifierPart
 InstanceOfKeyword  = "instanceOf"  !IdentifierPart
 IgnoreKeyword      = "ignore"      !IdentifierPart
+SecretTypeKeyword  = "SECRET"      !IdentifierPart
+RevealKeyword      = "reveal"      !IdentifierPart
 
 // Contextual keywords: special only where they are used, so not listed in Keyword.
 IntoKeyword        = "into"        !IdentifierPart  // in an import
@@ -1027,6 +1051,9 @@ AssertionsKeyword  = "assertions"  !IdentifierPart  // in a trigger's block
 CanKeyword         = "can"         !IdentifierPart  // in a predicate
 IsKeyword          = "is"          !IdentifierPart  // in a predicate
 WithinKeyword      = "within"      !IdentifierPart  // in a predicate
+SecretsStoreKeyword = "secretsStore" !IdentifierPart  // starting a declaration
+SecretKeyword      = "secret"      !IdentifierPart  // starting a declaration
+FromKeyword        = "from"        !IdentifierPart  // in a secretsStore or secret declaration
 
 // ----- Whitespace, comments and indentation -----
 

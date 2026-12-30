@@ -36,7 +36,8 @@
           "language/errors",
           "language/collections",
           "language/models-and-enums",
-          "language/modules"
+          "language/modules",
+          "language/secrets"
         ]
       },
       {

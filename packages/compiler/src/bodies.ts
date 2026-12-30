@@ -483,7 +483,7 @@ this.expression(expression.group, scope);
     return ambiguous(this.module, this.namespace, name);
   }
 
-  /** A name used as a value: a local, or a top-level constant. */
+  /** A name used as a value: a local, a top-level constant or a secret. */
   private value(name: Name, scope: Scope): void {
     if (name.type === 'identifier') {
       const local = scope.find(name.value);
@@ -499,9 +499,18 @@ this.expression(expression.group, scope);
       return;
     }
     const candidates = this.topLevel(name);
-    const constant = candidates.find((candidate) => candidate.kind === 'const');
+    const constant = candidates.find((candidate) => candidate.kind === 'const' || candidate.kind === 'secret');
     if (constant !== undefined) {
       this.references.set(name, constant);
+      if (constant.kind === 'secret' && this.context === 'field') {
+        this.report(
+          error(
+            'misplaced-secret',
+            `${describeName(name)} is a secret, so a field's default can't use it: defaults can be worked out while secrets are still being read.`,
+            name.position,
+          ),
+        );
+      }
       return;
     }
     const other = candidates[0];
@@ -511,6 +520,8 @@ this.expression(expression.group, scope);
       this.report(
         error('action-as-value', `${describeName(name)} is an action, so it can only be called, as in ${describeName(name)}(…).`, name.position),
       );
+    } else if (other.kind === 'secretsStore') {
+      this.report(error('type-as-value', `${describeName(name)} is a secrets store, not a value. Declare a \`secret\` that comes from it.`, name.position));
     } else if (other.typeKind === 'enum') {
       this.report(
         error('type-as-value', `${describeName(name)} is an enum. Name one of its members, as in ${describeName(name)}.Member.`, name.position),
@@ -530,7 +541,7 @@ return false;
 return false;
 }
     const candidates = this.topLevel(object);
-    if (candidates.some((candidate) => candidate.kind === 'const')) {
+    if (candidates.some((candidate) => candidate.kind === 'const' || candidate.kind === 'secret')) {
 return false;
 }
     const symbol = candidates.find((candidate) => candidate.typeKind === 'enum');

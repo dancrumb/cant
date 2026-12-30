@@ -75,10 +75,12 @@ export const KEYWORDS: ReadonlySet<string> = new Set([
   'const',
   // 0035
   'relation',
+  // 0049 (`secretsStore`, `secret` and `from` are contextual: they are only special in a declaration)
+  'SECRET',
 ]);
 
-/** Operators spelled as words; they are matched as whole words only (0016, 0019, 0023, 0033). */
-const WORD_OPERATORS = new Set(['and', 'or', 'orElse', 'isEmpty', 'instanceOf', 'ignore']);
+/** Operators spelled as words; they are matched as whole words only (0016, 0019, 0023, 0033, 0049). */
+const WORD_OPERATORS = new Set(['and', 'or', 'orElse', 'isEmpty', 'instanceOf', 'ignore', 'reveal']);
 
 /** Operators spelled with symbols. Multi-character operators come first so they win over their prefixes. */
 const SYMBOL_OPERATORS = /---|::|:=|<=|>=|==|!=|\*\*|[<>+*\-/%!.]/;
@@ -262,6 +264,11 @@ continue;
       // 0023: `error` starts an error declaration, `error Name` or `export error Name`.
       if (isWord(head, 'error') && line[headIndex + 1]?.kind === 'identifier') {
         markKeyword(head);
+      }
+      // 0049: `secretsStore Name from ...` and `secret Name from ...`, which can follow `export`.
+      if (isWord(head, 'secretsStore', 'secret') && line[headIndex + 1]?.kind === 'identifier') {
+        markKeyword(head);
+        markKeyword(line.slice(headIndex + 2).find((token) => isWord(token, 'from')));
       }
       declaration = head?.kind === 'keyword' ? head.text : '';
       blockColumn = undefined;

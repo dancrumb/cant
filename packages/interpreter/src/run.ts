@@ -16,6 +16,7 @@ import {
   type Value,
 } from '@dancrumb/cant-shared';
 import { Random } from './random.ts';
+import { readSecrets } from './secrets.ts';
 import { STANDARD_ACTIONS } from './stdlib/index.ts';
 
 /**
@@ -23,7 +24,7 @@ import { STANDARD_ACTIONS } from './stdlib/index.ts';
  * code. For now it runs a program's `Start` triggers (docs/adr/0025-trigger-sources.md), and
  * covers enough of the language for them to call actions, with arguments, defaults, locals,
  * strings with interpolations, top-level constants, collections, objects and their fields, `if`,
- * `for`, `while`, `break`, `continue`, `instanceOf`, the operators and the standard library. Anything else panics, saying the interpreter can't run it yet.
+ * `for`, `while`, `break`, `continue`, `instanceOf`, secrets, the operators and the standard library. Anything else panics, saying the interpreter can't run it yet.
  */
 
 /** The process's standard streams, which `@stdin`, `@stdout` and `@stderr` stand for (docs/adr/0040-standard-streams.md). */
@@ -34,7 +35,7 @@ export interface Streams {
 }
 
 export interface RunOptions {
-  /** The program's root, which native modules are loaded from. */
+  /** The program's root, which native modules, such as secrets stores, are loaded from. */
   root: string;
   /** The program's source map, for reporting where something happened. */
   sourceMap?: SourceMap;
@@ -87,6 +88,8 @@ type RuntimeValue =
   | { kind: 'set'; elements: RuntimeValue[] }
   /** A map (docs/adr/0021-collections.md#maps): its members, by name, in their stable order. */
   | { kind: 'map'; members: [name: string, value: RuntimeValue][] }
+  /** A `SECRET`, whose value only `reveal` gives (docs/adr/0049-secrets.md). */
+  | { kind: 'secret'; value: Value }
   /** `NOTHING`, or a parameter or result with no value. */
   | { kind: 'nothing' }
   /** A result that holds an error, rather than a value (docs/adr/0023-error-handling.md). */
@@ -110,7 +113,7 @@ const moduleOf = (symbol: string): string => symbol.slice(0, symbol.indexOf('#')
 /**
  * Run a compiled program: start its `Start` triggers, one after another, in the order they are
  * written, and wait for their actions to finish. A program with a trigger source the interpreter
- * can't run yet doesn't start. A `TestCase` only runs when a program's tests are run.
+ * can't run yet, or a secret that can't be read, doesn't start. A `TestCase` only runs when a program's tests are run.
  *
  * It gives the program's exit code, from 0 to 255: the first that isn't 0 among those its triggers'
  * actions return, or 0 (docs/adr/0048-exit-codes.md).
@@ -135,6 +138,7 @@ export async function run(program: CompiledProgram, options: RunOptions): Promis
     options.streams ?? { stdin: process.stdin, stdout: process.stdout, stderr: process.stderr },
     new Random(options.seed),
   );
+  await interpreter.readSecrets(options.root);
   let exitCode = 0;
   for (const trigger of triggers) {
     const code = exitCodeOf(await interpreter.trigger(trigger), trigger);
@@ -166,11 +170,35 @@ class Interpreter {
   private readonly streams: Streams;
   private readonly random: Random;
   private readonly signal = new AbortController().signal;
+  /** The value of each secret, once they have been read. */
+  private secrets: ReadonlyMap<string, Value> = new Map();
 
   constructor(program: CompiledProgram, streams: Streams, random: Random) {
     this.program = program;
     this.streams = streams;
     this.random = random;
+  }
+
+  /**
+   * Read every secret the program declares, before any trigger runs (docs/adr/0049-secrets.md).
+   * If any can't be read, the program doesn't start, and every problem is reported at once.
+   */
+  async readSecrets(root: string): Promise<void> {
+    const { values, problems } = await readSecrets(this.program, {
+      root,
+      context: { signal: this.signal },
+      construct: async (model, members, position) => this.valueOf(await this.construct(model, members, position), position),
+    });
+    if (problems.length > 0) {
+      const lines = problems.map(({ secret, message }) => {
+        const { module, start } = secret.position;
+        return `  ${secret.name} (${module}:${String(start.line)}:${String(start.column)}): ${message}`;
+      });
+      // A secret has a problem for each of its fields that is wrong.
+      const count = new Set(problems.map(({ secret }) => secret)).size;
+      throw new Panic(`The program can't start, because ${count === 1 ? 'a secret' : `${String(count)} secrets`} can't be read:\n${lines.join('\n')}`);
+    }
+    this.secrets = values;
   }
 
   /** Run a trigger's action, with its arguments, and give its result. An error the action gives stops the program. */
@@ -353,6 +381,13 @@ class Interpreter {
           throw new Panic(`${nameOf(expression.symbol)} has no value in this compiled program.`, expression.position);
         }
         return value;
+      }
+      case 'secret': {
+        const value = this.secrets.get(expression.symbol);
+        if (value === undefined) {
+          throw new Panic(`The secret ${nameOf(expression.symbol)} hasn't been read yet.`, expression.position);
+        }
+        return { kind: 'secret', value };
       }
       case 'local': {
         const value = frame[expression.slot];
@@ -547,7 +582,7 @@ class Interpreter {
   }
 
   /** A prefix operator's value (docs/adr/0019-operators.md). */
-  private unary(operator: '!' | '-' | 'isEmpty' | 'ignore', value: RuntimeValue, position: SourcePosition): RuntimeValue {
+  private unary(operator: '!' | '-' | 'isEmpty' | 'ignore' | 'reveal', value: RuntimeValue, position: SourcePosition): RuntimeValue {
     switch (operator) {
       case '!':
         if (value.kind === 'boolean') {
@@ -562,6 +597,12 @@ class Interpreter {
         break;
       case 'isEmpty':
         return { kind: 'boolean', value: value.kind === 'nothing' };
+      case 'reveal':
+        if (value.kind === 'secret') {
+          // A new object each time, so changing one never changes the secret (docs/adr/0049-secrets.md).
+          return structuredClone(value.value);
+        }
+        break;
       case 'ignore':
         // The result keeps its error, which panics if the program uses it (docs/adr/0023-error-handling.md).
         return value;
@@ -668,7 +709,7 @@ class Interpreter {
 
   /** A value converted to text, as an interpolation does (docs/adr/0011-converting-values-to-text.md). */
   private text(value: RuntimeValue, position: SourcePosition): string {
-    if (value.kind === 'stream' || value.kind === 'nothing') {
+    if (value.kind === 'stream' || value.kind === 'nothing' || value.kind === 'secret') {
       throw new Panic(`This ${value.kind} can't be converted to text.`, position);
     }
     // An error, once it is narrowed, is its name, then its data as a model is (docs/adr/0011-converting-values-to-text.md#errors).
@@ -719,6 +760,8 @@ class Interpreter {
         return this.streams[value.name];
       case 'nothing':
         return undefined;
+      case 'secret':
+        throw new Panic("A SECRET can't be given to native code.", position);
       case 'raised':
         throw new Panic('A result that holds an error can\'t be given to native code.', position);
     }
@@ -769,7 +812,7 @@ class Interpreter {
   }
 
   private valueOf(value: RuntimeValue, position: SourcePosition): Value {
-    if (value.kind === 'stream' || value.kind === 'nothing' || value.kind === 'raised') {
+    if (value.kind === 'stream' || value.kind === 'nothing' || value.kind === 'secret' || value.kind === 'raised') {
       throw new Panic(`An object can't hold ${value.kind === 'raised' ? 'an error' : `a ${value.kind}`}.`, position);
     }
     if (value.kind === 'array' || value.kind === 'set' || value.kind === 'map') {

@@ -154,7 +154,7 @@ return { kind: 'duration', value: 0 - argument.value };
 }
         return notConstant(expression);
       default:
-        // `isEmpty` and `ignore` need optionals and results, which constants never are.
+        // `isEmpty`, `ignore` and `reveal` need optionals, results and secrets, which constants never are.
         return notConstant(expression);
     }
   }

@@ -31,6 +31,7 @@ import {
   fieldType,
   holdsStream,
   isBase,
+  isSecret,
   NOTHING,
   NUMBER,
   optional,
@@ -1638,6 +1639,8 @@ class TypeChecker {
           const type = this.value(item.value, facts).type;
           if (type.kind === "optional") {
             this.uncheckedOptional(type, item.value.position);
+          } else {
+            this.heldSecret(type, item.value.position);
           }
           fields.set(
             item.name.type === "string" ? textOf(item.name) : item.name.value,
@@ -1658,7 +1661,16 @@ class TypeChecker {
         return { type: this.binary(expression, facts) };
       case "instanceOf": {
         // Checking a result doesn't use it (docs/adr/0023-error-handling.md).
-        this.expression(expression.value, facts);
+        const checked = this.expression(expression.value, facts).type;
+        if (checked.kind !== "result" && isSecret(checked)) {
+          this.report(
+            error(
+              "exposed-secret",
+              "`instanceOf` can't test a SECRET, whose type is already known.",
+              expression.value.position,
+            ),
+          );
+        }
         this.recordCheck(expression);
         return { type: BOOLEAN };
       }
@@ -1692,6 +1704,14 @@ class TypeChecker {
     const symbol = this.references.get(name);
     if (symbol?.declaration?.type === "const") {
       return this.constantType(symbol.declaration);
+    }
+    if (symbol?.declaration?.type === "secret") {
+      const { valueType } = symbol.declaration;
+      return {
+        kind: "secret",
+        inner:
+          valueType === undefined ? TEXT : typeOf(valueType, this.references),
+      };
     }
     return UNCHECKED;
   }
@@ -1762,6 +1782,14 @@ class TypeChecker {
     const type = this.value(expression, facts).type;
     if (type.kind === "optional") {
       this.uncheckedOptional(type, expression.position);
+    } else if (type.kind === "secret") {
+      this.report(
+        error(
+          "exposed-secret",
+          "A SECRET can't be converted to text. If its value really is meant to be written here, `reveal` it.",
+          expression.position,
+        ),
+      );
     } else if (
       type.kind === "void" ||
       type.kind === "unknown" ||
@@ -1796,6 +1824,9 @@ class TypeChecker {
         this.uncheckedOptional(type, expression.position);
         continue;
       }
+      if (this.heldSecret(type, expression.position)) {
+        continue;
+      }
       if (element.kind === "nothing") {
         element = type;
       } else if (!this.assignable(type, element)) {
@@ -1813,6 +1844,21 @@ class TypeChecker {
       }
     }
     return element;
+  }
+
+  /** Report a `SECRET` put in an object or a collection, which can't hold one (docs/adr/0049-secrets.md). */
+  private heldSecret(type: Type, position: Position): boolean {
+    if (type.kind !== "secret") {
+      return false;
+    }
+    this.report(
+      error(
+        "exposed-secret",
+        "A SECRET can't be held in an object or a collection. Pass it on its own, or `reveal` it.",
+        position,
+      ),
+    );
+    return true;
   }
 
   private member(
@@ -1901,6 +1947,15 @@ class TypeChecker {
             "unknown-value",
             "An UNKNOWN's fields can't be read. Narrow it with `instanceOf` first.",
             position,
+          ),
+        );
+        return UNCHECKED;
+      case "secret":
+        this.report(
+          error(
+            "exposed-secret",
+            `A SECRET's fields can't be read until it is revealed, as in (reveal login).${name}.`,
+            property.position,
           ),
         );
         return UNCHECKED;
@@ -2025,6 +2080,10 @@ class TypeChecker {
           }
           return field;
         }
+        // The index is a field's name, so it's text, as a map's key is (docs/adr/0049-secrets.md).
+        if (isSecret(index.type)) {
+          this.interpolated(expression.index, facts);
+        }
         const types = [...fields.values()].map((type) =>
           type.kind === "optional" ? type.inner : type,
         );
@@ -2137,6 +2196,17 @@ class TypeChecker {
       expression.arguments,
     )) {
       const typed = this.value(argument.value, facts);
+      // A type parameter could stand for a SECRET, which would let it be held in a collection.
+      if (isSecret(typed.type)) {
+        this.report(
+          error(
+            "exposed-secret",
+            `${action.name.value} can't be given a SECRET.`,
+            argument.value.position,
+          ),
+        );
+        continue;
+      }
       if (parameter !== undefined) {
         given.push({ argument, parameter, typed });
       }
@@ -2375,6 +2445,22 @@ class TypeChecker {
           );
         }
         return NUMBER;
+      case "reveal":
+        if (operand.kind === "secret") {
+          return operand.inner;
+        }
+        if (operand.kind === "optional") {
+          this.uncheckedOptional(operand, expression.argument.position);
+        } else if (operand.kind !== "unchecked") {
+          this.report(
+            error(
+              "not-secret",
+              `\`reveal\` only applies to a SECRET, but this is ${describe(operand)}.`,
+              expression.argument.position,
+            ),
+          );
+        }
+        return UNCHECKED;
       case "isEmpty":
         if (operand.kind !== "optional" && operand.kind !== "unchecked") {
           this.report(
@@ -2436,6 +2522,21 @@ class TypeChecker {
         this.uncheckedOptional(type, side.position);
         return isComparison(operator) ? BOOLEAN : UNCHECKED;
       }
+    }
+
+    // Comparing a secret would give away something about its value (docs/adr/0049-secrets.md).
+    if (
+      isComparison(operator) &&
+      (left.kind === "secret" || right.kind === "secret")
+    ) {
+      this.report(
+        error(
+          "exposed-secret",
+          `A SECRET can't be compared with \`${operator}\`. \`reveal\` it first.`,
+          expression.position,
+        ),
+      );
+      return BOOLEAN;
     }
 
     if (operator === "==" || operator === "!=") {

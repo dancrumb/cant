@@ -30,6 +30,15 @@ export interface NativeContext {
 export type NativeAction = (args: Record<string, unknown>, context: NativeContext) => unknown;
 
 /**
+ * A `secretsStore`'s implementation (docs/adr/0049-secrets.md): it gives the value of the secret
+ * with a name, or `undefined` if it has none. It throws if it fails, and must not put a secret's
+ * value in the error, whose message is reported.
+ */
+export interface SecretsStore {
+  get(name: string, context: NativeContext): string | undefined | Promise<string | undefined>;
+}
+
+/**
  * One of a native action's errors (docs/adr/0036-native-modules.md#errors), named as its `raises`
  * clause names it, with the error's `data`, if it has any.
  */

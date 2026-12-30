@@ -17,6 +17,7 @@ export {
   DATE_TIME_LIMIT,
   dateTimeMilliseconds,
   isDateTimeText,
+  isDurationText,
   durationMilliseconds,
   durationToText,
   equal,

@@ -48,6 +48,8 @@ export type Type =
    */
   | { kind: 'result'; value: Type; errors: readonly ModuleSymbol[]; anyError: boolean; /** Whether the program ignores its errors. */ ignored?: true }
   | { kind: 'optional'; inner: Type }
+  /** `SECRET(T)`, whose value only `reveal` gives (docs/adr/0049-secrets.md). */
+  | { kind: 'secret'; inner: Type }
   /** The unnamed type of `@subject` (docs/adr/0010-security.md). */
   | { kind: 'subject' }
   /**
@@ -131,6 +133,8 @@ export function describe(type: Type): string {
       return `${describe(type.value)}, or ${type.anyError ? 'any error' : type.errors.map((symbol) => symbol.name).join(' or ')}`;
     case 'optional':
       return `${describe(type.inner)}?`;
+    case 'secret':
+      return isBase(type.inner, 'TEXT') ? 'SECRET' : `SECRET(${describe(type.inner)})`;
     case 'subject':
       return 'the type of @subject';
     case 'stream':
@@ -162,6 +166,8 @@ export function typeOf(ref: TypeRef, references: References): Type {
       return { kind: 'map', value: typeOf(ref.valueType, references) };
     case 'setType':
       return { kind: 'set', element: typeOf(ref.elementType, references) };
+    case 'secretType':
+      return { kind: 'secret', inner: ref.valueType === undefined ? TEXT : typeOf(ref.valueType, references) };
     case 'identifier':
     case 'qualifiedIdentifier':
       return typeOfSymbol(references.get(ref));
@@ -253,6 +259,10 @@ export function holdsStream(type: Type): boolean {
   }
 }
 
+/** Whether a type is a `SECRET`, optional or not. A `SECRET` is never inside any other value (docs/adr/0049-secrets.md). */
+export const isSecret = (type: Type): boolean =>
+  type.kind === 'secret' || (type.kind === 'optional' && isSecret(type.inner)) || (type.kind === 'result' && isSecret(type.value));
+
 /** Make the assignability rules, given how to find a named model's fields. */
 export function createAssignable(modelFields: ModelFields): Assignable {
   const assignable: Assignable = (from, to, options = {}) => {
@@ -268,7 +278,7 @@ return true;
 return assignable(from.value, to, options);
 }
     if (to.kind === 'unknown') {
-return from.kind !== 'void' && from.kind !== 'error' && !holdsStream(from);
+return from.kind !== 'void' && from.kind !== 'error' && !holdsStream(from) && !isSecret(from);
 }
     if (to.kind === 'optional') {
       return from.kind === 'optional' ? assignable(from.inner, to.inner, options) : assignable(from, to.inner, options);
@@ -327,6 +337,8 @@ return sameSymbol(from.symbol, to.symbol);
         return from.kind === 'error' && (to.symbol === undefined || (from.symbol !== undefined && sameSymbol(from.symbol, to.symbol)));
       case 'result':
         return false;
+      case 'secret':
+        return from.kind === 'secret' && assignable(from.inner, to.inner);
       case 'subject':
         return from.kind === 'subject';
       case 'stream':

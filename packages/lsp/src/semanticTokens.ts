@@ -68,7 +68,7 @@ function roleOfMeaning(found: Meaning, declares: boolean): Role {
   if (symbol.kind === 'action') {
 return { type: 'function', modifiers };
 }
-  if (symbol.kind === 'const') {
+  if (symbol.kind === 'const' || symbol.kind === 'secret' || symbol.kind === 'secretsStore') {
 return { type: 'variable', modifiers: [...modifiers, 'readonly'] };
 }
   switch (symbol.typeKind) {

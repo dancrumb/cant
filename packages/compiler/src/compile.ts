@@ -11,6 +11,7 @@ import {
   type CompiledField,
   type CompiledProgram,
   type CompiledRelation,
+  type CompiledSecret,
   type CompiledStatement,
   type CompiledTarget,
   type CompiledTrigger,
@@ -22,6 +23,7 @@ import {
   type ObjectInstance,
   type Parameter,
   type RelationDeclaration,
+  type SecretDeclaration,
   type SourceMap,
   type SourcePosition,
   type Statement,
@@ -36,6 +38,7 @@ import { ConstantValues } from './evaluate.ts';
 import { fileSystemHost, type Host } from './host.ts';
 import { symbolOf, type Module, type ModuleSymbol } from './modules.ts';
 import { checkProgram, type CheckedProgram } from './program.ts';
+import { implementedStore } from './secrets.ts';
 import { STANDARD_SOURCES, standardPath } from './stdlib.ts';
 import { typeOf, type Type } from './types.ts';
 
@@ -118,6 +121,7 @@ return path;
       types: {},
       actions: {},
       constants: {},
+      secrets: {},
       relations: [],
       permissions: [],
       triggers: [],
@@ -170,6 +174,9 @@ continue;
             }
             break;
           }
+          case 'secret':
+            program.secrets[this.idOfDeclaration(declaration.name)] = this.secret(declaration);
+            break;
           case 'permissions':
             program.permissions.push({
               group: declaration.group.value,
@@ -253,6 +260,7 @@ throw new Error(`The compiler couldn't resolve a name at ${this.where(name.posit
         return { kind: 'set', element: this.typeRef(ref.elementType) };
       case 'mapType':
         return { kind: 'map', value: this.typeRef(ref.valueType) };
+      case 'secretType':
       case 'genericType':
         return this.fromType(this.checkedType(ref));
       case 'identifier':
@@ -298,6 +306,8 @@ return { kind: 'named', symbol: this.symbolId(type.symbol) };
         return this.fromType(type.value);
       case 'optional':
         return { kind: 'optional', inner: this.fromType(type.inner) };
+      case 'secret':
+        return { kind: 'secret', inner: this.fromType(type.inner) };
       case 'subject':
         return { kind: 'subject' };
       case 'stream':
@@ -411,6 +421,24 @@ frame.slot(parameter.name);
       defaultOrder: this.defaultOrder(action.parameters, 'parameter'),
       implementation,
       position: this.position(action.position),
+    };
+  }
+
+  /** What the interpreter needs to read a secret when the program starts (docs/adr/0049-secrets.md). */
+  private secret(secret: SecretDeclaration): CompiledSecret {
+    const store = implementedStore(secret.store, this.checked.references);
+    if (store?.declaration.implementation.type !== 'string') {
+      throw new Error(`The compiler couldn't resolve a secrets store at ${this.where(secret.store.position)}.`);
+    }
+    const name = store.declaration.name.value;
+    return {
+      name: secret.name.value,
+      type: secret.valueType === undefined ? { kind: 'base', name: 'TEXT' } : this.typeRef(secret.valueType),
+      store:
+        this.checked.modules.get(store.module)?.standard === true
+          ? { kind: 'standard', symbol: `${this.moduleId(store.module)}#${name}` }
+          : { kind: 'native', module: this.moduleId(resolve(dirname(store.module), this.text(store.declaration.implementation))), export: name },
+      position: this.position(secret.position),
     };
   }
 
@@ -784,7 +812,7 @@ return { type: 'value', value: { kind: 'text', value: this.text(expression) }, p
             ? { type: 'field', name: local.declaration.value, position }
             : { type: 'local', slot: frame.slot(local.declaration), position };
         }
-        return { type: 'constant', symbol: this.reference(expression), position };
+        return { type: this.checked.references.get(expression)?.kind === 'secret' ? 'secret' : 'constant', symbol: this.reference(expression), position };
       }
       case 'builtIn':
         return { type: 'builtIn', name: expression.name, position };

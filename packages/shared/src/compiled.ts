@@ -14,6 +14,8 @@ export interface CompiledProgram {
   types: Record<SymbolId, CompiledType>;
   actions: Record<SymbolId, CompiledAction>;
   constants: Record<SymbolId, Value>;
+  /** Every secret the program's modules declare, which are read when it starts (docs/adr/0049-secrets.md). */
+  secrets: Record<SymbolId, CompiledSecret>;
   relations: CompiledRelation[];
   permissions: CompiledPermissions[];
   /** The entry module's triggers, the only ones that take effect. */
@@ -21,7 +23,7 @@ export interface CompiledProgram {
 }
 
 /** The version of the compiled program's structure, which the interpreter checks. */
-export const COMPILED_FORMAT = 2;
+export const COMPILED_FORMAT = 3;
 
 /** The source of each module, kept apart from the compiled program (docs/adr/0039-compiled-programs.md). */
 export interface SourceMap {
@@ -56,6 +58,8 @@ export type CompiledTypeRef =
   | { kind: 'array' | 'set'; element: CompiledTypeRef }
   | { kind: 'map'; value: CompiledTypeRef }
   | { kind: 'optional'; inner: CompiledTypeRef }
+  /** `SECRET(T)` (docs/adr/0049-secrets.md). */
+  | { kind: 'secret'; inner: CompiledTypeRef }
   /** An anonymous model's type, from an object value. */
   | { kind: 'object'; fields: Record<string, CompiledTypeRef> }
   /** `ERROR`, any error, on the right of `instanceOf`. */
@@ -135,6 +139,22 @@ export interface CompiledPermissions {
   permissions: string[];
 }
 
+// ----- Secrets -----
+
+/** A secret, without its value, which only the interpreter reads (docs/adr/0049-secrets.md). */
+export interface CompiledSecret {
+  /** The name its store is asked for. */
+  name: string;
+  /** `TEXT`, or a model, which its store holds as JSON. */
+  type: CompiledTypeRef;
+  store:
+    /** A native module's path, relative to the program's root, and the store it exports. */
+    | { kind: 'native'; module: string; export: string }
+    /** Provided by the interpreter, as `cant::Secrets#Environment` is. */
+    | { kind: 'standard'; symbol: SymbolId };
+  position: SourcePosition;
+}
+
 // ----- Actions and triggers -----
 
 export interface CompiledParameter {
@@ -195,6 +215,8 @@ export type CompiledExpression = At &
   (
     | { type: 'value'; value: Value }
     | { type: 'constant'; symbol: SymbolId }
+    /** A secret, whose value stays a `SECRET` until it is revealed. */
+    | { type: 'secret'; symbol: SymbolId }
     | { type: 'local'; slot: number }
     /** Another field of the object whose default is being worked out. */
     | { type: 'field'; name: string }
@@ -222,7 +244,7 @@ export type CompiledExpression = At &
     | { type: 'call'; action: SymbolId; arguments: (CompiledExpression | OmittedArgument)[] }
     /** A call to a standard library action, whose signature isn't written down yet, with its arguments as written. */
     | { type: 'callStandard'; action: SymbolId; arguments: { name?: string; value: CompiledExpression }[] }
-    | { type: 'unary'; operator: '!' | '-' | 'isEmpty' | 'ignore'; argument: CompiledExpression }
+    | { type: 'unary'; operator: '!' | '-' | 'isEmpty' | 'ignore' | 'reveal'; argument: CompiledExpression }
     | { type: 'binary'; operator: BinaryOperator; left: CompiledExpression; right: CompiledExpression }
     | { type: 'instanceOf'; value: CompiledExpression; target: CompiledTypeRef }
     | { type: 'can'; permission: string; group?: CompiledExpression }

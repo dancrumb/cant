@@ -58,3 +58,4 @@ Once the major version is released, records are immutable. If a decision changes
 | [0046](0046-text.md) | The `cant::Text` module | Accepted |
 | [0047](0047-math.md) | The `cant::Math` module | Accepted |
 | [0048](0048-exit-codes.md) | Exit codes | Accepted |
+| [0049](0049-secrets.md) | Secrets | Accepted |

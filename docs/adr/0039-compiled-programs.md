@@ -40,7 +40,7 @@ Its TypeScript types are declared in `@dancrumb/cant-shared` ([ADR 0002](0002-sh
 ```ts
 interface CompiledProgram {
   /** The version of this structure. */
-  format: 2;
+  format: 3;
   /** Identifies this build, so that its source map can be matched with it. */
   build: string;
   /** The entry module. */
@@ -49,6 +49,8 @@ interface CompiledProgram {
   types: Record<SymbolId, TypeDeclaration>;      // enums, models, entities and errors
   actions: Record<SymbolId, ActionDeclaration>;
   constants: Record<SymbolId, Value>;
+  /** Each secret's name, type and store, but never its value (docs/adr/0049-secrets.md). */
+  secrets: Record<SymbolId, CompiledSecret>;
   relations: Relation[];
   permissions: Permissions[];
   /** The triggers that take effect: the entry module's. */
@@ -274,7 +276,7 @@ Alongside a compiled program, the compiler produces a **source map**, which hold
 
 ```ts
 interface SourceMap {
-  format: 2;
+  format: 3;
   /** The build of the compiled program this source map belongs to. */
   build: string;
   /** Each module's source, by its module ID. */

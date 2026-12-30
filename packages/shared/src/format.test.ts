@@ -264,3 +264,26 @@ test("formats the standard library's type parameters and generic types", () => {
     lines('export action concat<C: Collection>(src: C, tgt: C): C', '    native "./c.js"', 'export action length<T>(coll: Collection<T>): NUMBER', '    native "./c.js"'),
   );
 });
+
+test('formats secrets, secrets stores and reveal', () => {
+  formatsTo(
+    lines(
+      'secretsStore   Env  from   Secrets::Environment',
+      'export  secretsStore Vault from  "./vault.js"',
+      'secret KEY   from Env // the key',
+      'export secret LOGIN :DbLogin  from Vault',
+      'action A(key:SECRET, login:SECRET( DbLogin )):TEXT',
+      '    body',
+      '        return (reveal   login).user',
+    ),
+    lines(
+      'secretsStore Env from Secrets::Environment',
+      'export secretsStore Vault from "./vault.js"',
+      'secret KEY from Env  // the key',
+      'export secret LOGIN: DbLogin from Vault',
+      'action A(key: SECRET, login: SECRET(DbLogin)): TEXT',
+      '    body',
+      '        return (reveal login).user',
+    ),
+  );
+});

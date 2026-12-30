@@ -48,6 +48,8 @@ The one exception is an action whose return type is `VOID` but which can return 
 
 `VOID` can only be used as an action's return type. It cannot be the type of a parameter, a field or anything else, since nothing could ever be given to or stored in it.
 
+`SECRET(T)` wraps a `TEXT` or a model that mustn't be exposed by accident ([ADR 0049](0049-secrets.md)). It isn't a base type, and it can only be the type of a parameter or a return type.
+
 Other types, such as entities, enums ([ADR 0013](0013-enums.md)) and inline enums, are built from these or declared separately.
 
 ### `NOTHING`
@@ -66,7 +68,7 @@ The base type names and `NOTHING` are keywords, reserved everywhere. A program c
 
 ```ebnf
 BaseType    = TextKeyword | NumberKeyword | BooleanKeyword | DateTimeKeyword | DurationKeyword | FileKeyword ;
-TypeRef     = BaseType | UnknownKeyword | Enum | ArrayType | MapType | SetType | Identifier | QualifiedIdentifier ;
+TypeRef     = BaseType | UnknownKeyword | Enum | ArrayType | MapType | SetType | SecretType | Identifier | QualifiedIdentifier ;
 ReturnType  = VoidKeyword | TypeRef, ["?"] ;
 ```
 

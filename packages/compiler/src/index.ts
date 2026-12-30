@@ -9,6 +9,7 @@ export type {
   CollectedDeclarations,
   InNamespace,
   ModuleSymbols,
+  NamedDeclaration,
   NamespaceSymbols,
   TypeDeclaration,
 } from './declarations.ts';
@@ -38,6 +39,9 @@ export type { LocalBinding, Locals } from './bodies.ts';
 
 export { checkEntities } from './entities.ts';
 export type { NavigationField } from './entities.ts';
+
+export { checkSecrets, implementedStore } from './secrets.ts';
+export type { ImplementedStore } from './secrets.ts';
 
 export { resolveNames } from './resolve.ts';
 export type { References } from './resolve.ts';

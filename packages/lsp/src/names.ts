@@ -55,6 +55,8 @@ return { kind: 'local', binding };
     case 'entity':
     case 'enumDeclaration':
     case 'errorDeclaration':
+    case 'secretsStore':
+    case 'secret':
       if (declaration.name === node) {
 return { kind: 'symbol', symbol: symbolOf(module.path, declaration) };
 }
