@@ -47,6 +47,15 @@
   dir: packages/compiler
   intents:
     - fine-wombats-see
+"@dancrumb/cant-compiler@0.20.0":
+  dir: packages/compiler
+  intents:
+    - ambiguous-imports
+    - cant-conversion
+    - cant-math
+    - cant-text
+    - defer-errors
+    - start-exit-code
 "@dancrumb/cant-compiler@0.7.0":
   dir: packages/compiler
   intents:
@@ -89,6 +98,17 @@
   intents:
     - interpreter-arrays-if
     - io-readline
+"@dancrumb/cant-interpreter@0.20.0":
+  dir: packages/interpreter
+  intents:
+    - cant-conversion
+    - cant-math
+    - cant-text
+    - defer-errors
+    - interpreter-binary-member
+    - interpreter-for
+    - interpreter-while
+    - start-exit-code
 "@dancrumb/cant-lsp@0.10.1":
   dir: packages/lsp
   intents:
@@ -122,6 +142,10 @@
   dir: packages/lsp
   intents:
     - editor-stdlib
+"@dancrumb/cant-lsp@0.20.0":
+  dir: packages/lsp
+  intents:
+    - ambiguous-imports
 "@dancrumb/cant-lsp@0.8.0":
   dir: packages/lsp
   intents:
@@ -173,6 +197,11 @@
     - scoped-namespaces-land
     - tidy-imports-parse
     - witty-hornets-pay
+"@dancrumb/cant-shared@0.20.0":
+  dir: packages/shared
+  intents:
+    - defer-errors
+    - interpreter-binary-member
 "@dancrumb/cant-shared@0.3.0":
   dir: packages/shared
   intents:
@@ -221,6 +250,18 @@
   intents:
     - interpreter-arrays-if
     - io-readline
+"@dancrumb/cant@0.20.0":
+  dir: packages/cli
+  intents:
+    - ambiguous-imports
+    - cant-conversion
+    - cant-math
+    - cant-text
+    - defer-errors
+    - interpreter-binary-member
+    - interpreter-for
+    - interpreter-while
+    - start-exit-code
 cant-vscode@0.10.3:
   dir: packages/vscode
   intents:

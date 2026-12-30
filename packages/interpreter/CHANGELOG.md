@@ -1,5 +1,37 @@
 # @dancrumb/cant-interpreter
 
+## 0.20.0
+
+### Minor Changes
+
+- Add `cant::Conversion` (ADR 0045): `textToNumber(text, base?)`, which reads a number written in a base from 2 to 36, with an optional `-` and fraction, and raises `NotANumber` for anything else, and `numberToText(number, base?)`, which writes one. Base 10 is the default, and writes as `"${n}"` does. Every number written in any base reads back as itself: reading rounds the exact value once, and writing uses the fewest digits that read back. Either raises `InvalidBase` for a base that isn't a whole number from 2 to 36.
+
+- Add `cant::Math` (ADR 0047): `PI` and `E`; `floor`, `ceil`, `trunc`, `round` and `isWhole`; `abs`, `sign`, and `min`, `max` and `sum` of a collection; `sqrt`, `exp` and `log`; `sin`, `cos`, `tan`, `asin`, `acos`, `atan` and `atan2`; and `random` and `randomWhole`. `round` rounds a tie away from zero, as the number is written, so `1.005` rounds to `1.01`. Results that aren't real numbers raise `NotARealNumber`. A `TestCase` takes a `seed`, for random numbers that are the same every run. The interpreter now reads top-level constants, so programs can use their own constants and `Math::PI`.
+
+- Add `cant::Text` (ADR 0046): `length`, `split`, `trim`, `trimLeft`, `trimRight`, `slice`, `charAt` and `repeat`. A character is a Unicode code point, so an emoji counts as one, and positions work as array indexes do: from 0, negative from the end, and truncated towards zero. `charAt` gives `NOTHING` past either end, `slice` takes a position past an end as that end, and `split` with `""` gives each character.
+
+- An action can leave an error to its caller by listing it in `raises` (ADR 0023). Using an unchecked result, or making a call on its own line, ends the action with an error it lists. This changes which programs are valid:
+
+  - `passes` is gone. List every error an action can give in `raises`, which now also takes `@all`.
+  - Using a result whose errors aren't listed, checked for or ignored is a compile-time error. Before, it compiled, and panicked if the result held an error.
+  - `return` can give an unchecked result, when its errors are listed or ignored.
+  - `ignore` lets a result be used without checking it, and the program panics if the result holds an error. It covers every result used inside its operand.
+
+  The interpreter keeps an ignored result's error, rather than turning it into `NOTHING`, and runs deferred errors. The compiled program format is now 2, so programs built with an earlier version need building again.
+
+- Run binary operators and member access (ADR 0019, ADR 0021, ADR 0027). The interpreter evaluates `==`, `!=`, `<`, `<=`, `>` and `>=`, arithmetic on numbers, dates and durations, `and` and `or`, which only evaluate their right when it decides the result, `orElse`, and `in` on arrays, sets and maps. Division by zero and a fractional modulo give `cant::Errors`' errors, as in constant expressions, and `arithmetic` is exported from `@dancrumb/cant-shared` so the compiler and the interpreter share one implementation. It reads an object's fields, a map's members and an error's `data`, as in `problem.data.reason`.
+
+- Run `for` loops over arrays and sets (ADR 0007, ADR 0021). The loop's block runs once for each element, in order, skipping an array's empty slots. `break`, `continue` and `return` work as they do in a `while` loop.
+
+- Run `while`, `break` and `continue` (ADR 0007). The interpreter checks a loop's condition before each pass. `break` ends the innermost loop, `continue` moves on to its next pass, and a `return` inside a loop ends the action.
+
+- Use the number a `Start` trigger's action returns as the program's exit code (ADR 0048). `cant run` exits with it, and the interpreter's `run` gives it. It must be a whole number from -128 to 255, or the program panics, and a negative one counts back from 256, so -1 is 255. An action that returns `VOID` gives 0, and one that returns any other type is a compile-time error. With several `Start` triggers, the exit code is the first that isn't 0.
+
+### Patch Changes
+
+- Updated dependencies:
+  - @dancrumb/cant-shared@0.20.0
+
 ## 0.19.0
 
 ### Minor Changes

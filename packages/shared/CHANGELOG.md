@@ -1,5 +1,20 @@
 # @dancrumb/cant-shared
 
+## 0.20.0
+
+### Minor Changes
+
+- An action can leave an error to its caller by listing it in `raises` (ADR 0023). Using an unchecked result, or making a call on its own line, ends the action with an error it lists. This changes which programs are valid:
+
+  - `passes` is gone. List every error an action can give in `raises`, which now also takes `@all`.
+  - Using a result whose errors aren't listed, checked for or ignored is a compile-time error. Before, it compiled, and panicked if the result held an error.
+  - `return` can give an unchecked result, when its errors are listed or ignored.
+  - `ignore` lets a result be used without checking it, and the program panics if the result holds an error. It covers every result used inside its operand.
+
+  The interpreter keeps an ignored result's error, rather than turning it into `NOTHING`, and runs deferred errors. The compiled program format is now 2, so programs built with an earlier version need building again.
+
+- Run binary operators and member access (ADR 0019, ADR 0021, ADR 0027). The interpreter evaluates `==`, `!=`, `<`, `<=`, `>` and `>=`, arithmetic on numbers, dates and durations, `and` and `or`, which only evaluate their right when it decides the result, `orElse`, and `in` on arrays, sets and maps. Division by zero and a fractional modulo give `cant::Errors`' errors, as in constant expressions, and `arithmetic` is exported from `@dancrumb/cant-shared` so the compiler and the interpreter share one implementation. It reads an object's fields, a map's members and an error's `data`, as in `problem.data.reason`.
+
 ## 0.19.0
 
 ## 0.18.0
