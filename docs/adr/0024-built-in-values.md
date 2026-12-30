@@ -9,7 +9,7 @@ A **built-in value** is written `@<identifier>` ([ADR 0009](0009-triggers.md)). 
 
 - `@subject`, `@anonymous` and `@defined` in `auth` rules and predicates ([ADR 0009](0009-triggers.md), [ADR 0010](0010-security.md)).
 - `@id`, an entity's identifier facet ([ADR 0017](0017-faceted-types.md)).
-- `@all`, which exposes or hides all of a model's fields in an entity ([ADR 0022](0022-entities.md)), and, in `passes @all`, lets an action pass along any error ([ADR 0023](0023-error-handling.md)).
+- `@all`, which exposes or hides all of a model's fields in an entity ([ADR 0022](0022-entities.md)), and, in `raises @all`, lets an action give its caller any error ([ADR 0023](0023-error-handling.md)).
 
 ## Decision
 
@@ -27,9 +27,9 @@ Cant's built-in values are the ones listed here: `@subject`, `@anonymous`, `@def
 - `@entity` is provided by the interpreter for every entity, and holds the entity's specific type ([ADR 0022](0022-entities.md)). Like `@id`, it cannot be read in Cant code, so `user.@entity` is an error. The interpreter uses it to resolve an entity's type at runtime, such as for `instanceOf` ([ADR 0033](0033-unknown-type.md)) and equality ([ADR 0017](0017-faceted-types.md)).
   - An `EntityId` is a `TEXT` under the covers. It stays an internal type that a program cannot name or read ([ADR 0022](0022-entities.md)), but when an entity is converted to text, it is written as that `TEXT` ([ADR 0011](0011-converting-values-to-text.md)).
 - `@result` is defined in every trigger, whatever its source, and holds what the action the trigger runs returned ([ADR 0009](0009-triggers.md)).
-  - Its type is always an error return type ([ADR 0023](0023-error-handling.md)). If the action has an error return type, `@result` has that type, and holds either the action's value or the error it raised or passed. Otherwise, `@result` has an error return type whose value type is the action's return type and which has no errors, so it always holds the value the action returned.
+  - Its type is always an error return type ([ADR 0023](0023-error-handling.md)). If the action has an error return type, `@result` has that type, and holds either the action's value or the error it ended with. Otherwise, `@result` has an error return type whose value type is the action's return type and which has no errors, so it always holds the value the action returned.
   - When the action's return type is `VOID`, `@result` never holds a value, as with any result whose value type is `VOID` ([ADR 0012](0012-base-types.md), [ADR 0023](0023-error-handling.md)). For an action declared `: VOID raises SaveFailed`, `@result` holds either a `SaveFailed` or nothing at all, and once `SaveFailed` has been ruled out, using `@result` as a value is a compile-time error. It never holds `NOTHING`, which only an optional can hold ([ADR 0014](0014-optionals.md)).
-- `@error` is provided by the `TestCase` source, and holds the error the test case's action raised or passed, if it gave one ([ADR 0037](0037-test-case-trigger-source.md)). Its type is an optional of the action's errors, and it is empty when the action returned a value.
+- `@error` is provided by the `TestCase` source, and holds the error the test case's action ended with, if it gave one ([ADR 0037](0037-test-case-trigger-source.md)). Its type is an optional of the action's errors, and it is empty when the action returned a value.
 - `@request` is provided by the HTTP request source, so it can only be used in a trigger on that source ([ADR 0025](0025-trigger-sources.md)). It has four parts:
 
   | Field | Holds | Type of each member |
@@ -61,7 +61,7 @@ Cant's built-in values are the ones listed here: `@subject`, `@anonymous`, `@def
 | `@now` | Anywhere: in any trigger and any action, but not in a constant expression ([ADR 0026](0026-dates-and-times.md)) |
 | `@stdin`, `@stdout`, `@stderr` | Anywhere: in any trigger and any action, but not in a constant expression ([ADR 0040](0040-standard-streams.md)) |
 | `@anonymous`, `@defined` | Only in an `is` predicate about `@subject`, as its `SubjectType` ([ADR 0009](0009-triggers.md)) |
-| `@all` | Only in an entity's `expose` and `hide` blocks ([ADR 0022](0022-entities.md)), and in `passes @all` ([ADR 0023](0023-error-handling.md)) |
+| `@all` | Only in an entity's `expose` and `hide` blocks ([ADR 0022](0022-entities.md)), and in `raises @all` ([ADR 0023](0023-error-handling.md)) |
 | `@result` | Only in a trigger, whatever its source |
 | `@error` | Only in the `assertions` of a trigger on `TestCase` ([ADR 0037](0037-test-case-trigger-source.md)) |
 | `@request`, `@message` | Only in a trigger on a source that provides them ([ADR 0025](0025-trigger-sources.md)) |

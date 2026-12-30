@@ -112,7 +112,7 @@ Interpolating `NOTHING` itself is also a compile-time error, since `NOTHING` can
 `VOID` already means there is no value, so it cannot also be optional. `VOID?` is a syntax error. The return type in an action's signature ([ADR 0007](0007-actions.md)) is either `VOID` on its own or another type with an optional `?`:
 
 ```ebnf
-ActionSignature  = Identifier, "(", [ParameterList], ")", ":", ReturnType, [ErrorClauses] ;
+ActionSignature  = Identifier, "(", [ParameterList], ")", ":", ReturnType, [RaisesClause] ;
 ReturnType       = VoidKeyword | TypeRef, ["?"] ;
 ```
 

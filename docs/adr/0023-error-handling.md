@@ -26,15 +26,12 @@ Error handling in Cant combines checked exceptions with an error return type. It
 
 An action can declare that it can return an error. Its return type is then an **error return type**, which has two types: an **error type** and a **value type**. A value of an error return type holds exactly one value, which is either an error of the error type or a value of the value type, never both and never neither.
 
-As with checked exceptions, the errors an action can return are part of its signature, so callers can see them. After its return type, an action can have a `raises` clause, listing the errors it raises itself, and a `passes` clause, listing the errors it can pass along from actions it calls with `pass` (see Passing an error). Each clause takes a comma-separated list of errors, which can be in other namespaces:
+As with checked exceptions, the errors an action can return are part of its signature, so callers can see them. After its return type, an action can have a `raises` clause, a comma-separated list of every error its callers might get from it. The errors can be in other namespaces:
 
 ```ebnf
-ActionSignature = Identifier, "(", [ParameterList], ")", ":", ReturnType, [ErrorClauses] ;
-ErrorClauses    = RaisesClause, [PassesClause] | PassesClause, [RaisesClause] ;
-RaisesClause    = RaisesKeyword, ErrorList ;
-PassesClause    = PassesKeyword, PassedError, {",", PassedError} ;
-PassedError     = ErrorName | "@all" ;
-ErrorList       = ErrorName, {",", ErrorName} ;
+ActionSignature = Identifier, "(", [ParameterList], ")", ":", ReturnType, [RaisesClause] ;
+RaisesClause    = RaisesKeyword, RaisedError, {",", RaisedError} ;
+RaisedError     = ErrorName | "@all" ;
 ErrorName       = Identifier | QualifiedIdentifier ;
 ```
 
@@ -43,41 +40,45 @@ action FindUser(email: TEXT): User raises UserNotFound, AccountLocked
     body
         // ...
 
-action Greet(email: TEXT): TEXT raises billing::PaymentDeclined passes UserNotFound, AccountLocked
+action Greet(email: TEXT): TEXT raises billing::PaymentDeclined, UserNotFound, AccountLocked
     body
         // ...
 ```
 
-`passes @all` means the action can `pass` along any error at all. The compiler does not work out a list of errors for it: to its callers, the action's result may hold any `ERROR`. Only `passes` can take `@all`: an action must list every error it raises itself. Neither clause can list `ERROR`; `passes @all` is the only way to pass along every error. `@all` can be combined with named errors, as in `passes @all, UserNotFound`.
+An error in the clause can reach the caller in three ways, which look the same to the caller:
 
-The two clauses can be written in either order. A named error can appear in only one of them: listing an error in both `raises` and `passes` is a compile-time error, and so is listing it twice in the same clause, or `@all` twice. `@all` does not name any error, so `raises UserNotFound passes @all` is valid even when an action called in the body can return `UserNotFound`.
+- the action raises it itself, with `raise` (see Raising an error),
+- the action defers it, by using a result that holds it without checking, or by making a call on its own line that gives it (see Deferring an error), or
+- the action passes it along, with `pass` (see Passing an error).
 
-`passes @all` is a convenience for the action that declares it. It does not reduce its callers' obligations: a caller handles its result like any other, by checking it, passing it, ignoring it or using it (see Unhandled errors). Because the result may hold any error, a caller can only pass it along if it has `passes @all` too, and checking every error needs `instanceOf ERROR`:
+`raises @all` means the action can give any error at all. The compiler does not work out a list of errors for it: to its callers, the action's result may hold any `ERROR`. The clause cannot list `ERROR`; `raises @all` is the only way to list every error. `@all` can be combined with named errors, as in `raises @all, UserNotFound`, which tells readers about them, but adds nothing for the compiler. Listing the same error twice, or `@all` twice, is a compile-time error.
+
+`raises @all` is a convenience for the action that declares it. It does not reduce its callers' obligations: a caller handles its result like any other (see Unhandled errors). Because the result may hold any error, a caller can only defer it or pass it along if it has `raises @all` too, and checking every error needs `instanceOf ERROR`:
 
 ```cant
-action Import(file: FILE): NUMBER passes @all
+action Import(file: FILE): NUMBER raises @all
     body
         // ...
 
-action ImportAndCount(file: FILE): NUMBER passes @all
+action ImportAndCount(file: FILE): NUMBER raises @all
     body
-        pass Import(file)       // valid: ImportAndCount also passes @all
+        return Import(file) + 1   // valid: ImportAndCount also raises @all
 
 action ImportQuietly(file: FILE): VOID
     body
-        ignore Import(file)     // valid: the error is ignored
+        ignore Import(file)       // valid: the error is ignored
 
 action ImportOrZero(file: FILE): NUMBER
     body
         result := Import(file)
         if result instanceOf ERROR
             return 0
-        return result           // valid: result is narrowed to NUMBER
+        return result             // valid: result is narrowed to NUMBER
 ```
 
-An action with either clause has an error return type. Its error type is any of the errors in both clauses, or any `ERROR` if it has `passes @all`, and its value type is the action's return type. A caller sees the errors in both clauses the same way: whether an error was raised by the action or passed along by it makes no difference to the caller.
+An action with a `raises` clause has an error return type. Its error type is any of the errors in the clause, or any `ERROR` if it has `raises @all`, and its value type is the action's return type.
 
-`raises` and `passes` are only special in an action's signature, after the return type, and can be used as identifiers elsewhere.
+`raises` is only special in an action's signature, after the return type, and can be used as an identifier elsewhere.
 
 ### Errors
 
@@ -176,7 +177,7 @@ raise AccountLocked with { email := email, attempts := 5 }
 
 Arguments in parentheses always name the `data` model's fields, so `raise AccountLocked(lookup)` passes `lookup` as a field, by the short forms of [ADR 0020](0020-action-parameters.md), never as the whole `data`. `with` is only special after the error's name in a `raise` statement, and can be used as an identifier elsewhere.
 
-An action can only raise errors listed in its `raises` clause. Raising any other error, including one listed only in `passes`, is a compile-time error.
+An action can only raise errors listed in its `raises` clause. Raising any other error is a compile-time error. An action with `raises @all` can raise any error.
 
 ### Handling an error
 
@@ -206,7 +207,7 @@ if result instanceOf SaveFailed
 notice := "Saved: ${result}"         // compile-time error: result has no value to use
 ```
 
-Since such a result cannot be used, it is handled by checking, passing or ignoring it (see Unhandled errors).
+Since such a result cannot be used, one held in an identifier is handled by checking, passing or ignoring it (see Unhandled errors). To defer the errors of such an action, call it on its own line (see Deferring an error).
 
 The value type can be an optional ([ADR 0014](0014-optionals.md)), as in an action declared `: User? raises UserNotFound`. Its result holds an error, a `User` or `NOTHING`. Once every error has been ruled out, the identifier is narrowed to `User?`, and the program then checks it with `isEmpty` as for any optional ([ADR 0016](0016-handling-optional-values.md)).
 
@@ -214,55 +215,80 @@ Narrowing follows the same rules as for `isEmpty` and other uses of `instanceOf`
 
 Giving the result to an identifier does not use it, so holding an error in an identifier never panics. An identifier is the only place an unchecked result can be held, since an error type cannot be a parameter's or field's type. That includes built-in values, which are special identifiers ([ADR 0024](0024-built-in-values.md)), such as `@result`, which holds the unchecked result of a trigger's action.
 
-A caller does not have to check. If it uses the value without checking, and the value holds a value of the value type, the program carries on with that value. If the value holds an error, the program **panics**, whatever the action's `passes` clause says.
+A caller does not have to check. It can use the result as if it were a value, if it says what happens when the result holds an error instead: it defers the error to its own caller, or ignores it.
 
-An error is only passed along by a `pass` statement (see Passing an error). Passing an error along is never implicit.
+### Deferring an error
 
-### Returning a checked result
-
-A value that may hold an error cannot be returned with `return`. A `return` can only give a value that has been narrowed to a type that is not an error, such as the value type of an action's result once every error has been ruled out. Returning an unchecked result, or one narrowed to an error, is a compile-time error. This includes an expression that uses an unchecked result, such as `return LoadUser(id).email`: the result of `LoadUser` has to be checked before a `return` can use it. An error only leaves an action through `raise` or `pass`:
+An action defers an error by listing it in its `raises` clause, and using a result that may hold it without checking:
 
 ```cant
-// Not valid
-action FindUser(id: TEXT): User passes UserNotFound
+action Welcome(email: TEXT): TEXT raises UserNotFound, AccountLocked
     body
-        result := LoadUser(id)
-        return result        // error: result may hold UserNotFound
-
-// Valid
-action FindUser(id: TEXT): User passes UserNotFound
-    body
-        result := LoadUser(id)
-        if result instanceOf UserNotFound
-            pass result
-        return result        // valid: result is narrowed to User
+        user := FindUser(email)
+        return "Welcome, ${user.name}"   // if user holds an error, Welcome ends here with that error
 ```
 
-Using an unchecked result outside a `return` counts as checking it, since the program panics at that point if the result holds an error. So the value that comes out can be returned:
+Using a result means using its value in any way, such as in an operator, an interpolation, an argument or a member access, or returning it. What happens then depends on each error that the result may still hold, that is, each one that has not been ruled out by checking:
+
+| The error is | When the result holds it |
+| --- | --- |
+| listed in the action's `raises` clause, or covered by its `raises @all` | The action ends at that point, as if it had passed the error along, and its caller gets the error |
+| ignored, with `ignore` (see Ignoring an error) | The program panics |
+| neither | This cannot happen: using the result is a compile-time error |
+
+- **Ignoring wins.** An ignored error panics even if the action lists it, since `ignore` says so at the point of use, or where the result was made.
+- **At the point of use.** Giving a result to an identifier does not use it, so it never ends the action. The program can still check the result with `instanceOf` first. An action that ends by deferring an error does nothing after that point, including the rest of the expression, and nothing it has already done is undone (see Panics).
+- **Checking some errors.** A program can check for the errors it wants to handle, and defer the rest:
 
 ```cant
-email := LoadUser(id).email   // panics if LoadUser gives UserNotFound
-return email                  // valid: email is a TEXT
+action Welcome(email: TEXT): TEXT raises AccountLocked
+    body
+        user := FindUser(email)
+        if user instanceOf UserNotFound
+            return "No such user"
+        return "Welcome, ${user.name}"   // valid: only AccountLocked is left, and it is listed
 ```
+
+- **Returning a result.** `return` uses its value like any other expression, so a result can be returned without checking it when every error it may hold is listed or ignored, as can an expression that uses one, such as `return FindUser(email).name`.
+- **A call on its own line.** A call whose result is not assigned or used defers the errors that the action lists, and ignores any others (see Ignoring an error). So an action that lists an error never loses it by accident, and one that returns `VOID` can have its errors deferred. `ignore` before the call ignores them all:
+
+```cant
+action Checkout(invoice: Invoice): VOID raises SaveFailed
+    body
+        SaveInvoice(invoice)          // if it gives SaveFailed, Checkout ends here with that error
+        SendReceipt(invoice)          // its errors aren't listed, so they are ignored
+        ignore SaveInvoice(invoice)   // ignored, even though SaveFailed is listed
+```
+
+- **Defaults of parameters.** A parameter's default is worked out as part of its action, so it can defer the errors in that action's `raises` clause.
+
+Only an action has a `raises` clause, so nothing outside one can defer an error:
+
+- **A trigger's settings**, such as its `arguments` and `auth`, and a **top-level constant** must ignore an error to use a result that may hold it.
+- **A model field's default** that uses a result holding an error can't be worked out, which raises `DefaultUnavailable` (see Built-in errors), so it needs neither.
+- **A test case's assertions** can use an unchecked result freely. If it holds an error, the test case fails ([ADR 0037](0037-test-case-trigger-source.md)).
 
 ### Passing an error
 
-An action passes an error along with a `pass` statement:
+An action passes an error along explicitly with a `pass` statement:
 
 ```ebnf
 PassStatement = PassKeyword, Expression ;
 ```
 
 ```cant
-action Welcome(email: TEXT): TEXT passes AccountLocked
+action Welcome(email: TEXT): TEXT raises AccountLocked
     body
         result := FindUser(email)
         if result instanceOf UserNotFound
             return "No such user"
         if result instanceOf AccountLocked
+            LogLocked(email)
             pass result
         return "Welcome, ${result.name}"
 ```
+
+Deferring is enough when the action has nothing to do before its caller gets the error. `pass` is for when it does, since an identifier narrowed to an error has no value to use or return.
 
 `pass` is treated as equivalent to `return` and `raise`, except that the action's result holds the error it is given:
 
@@ -271,15 +297,9 @@ action Welcome(email: TEXT): TEXT passes AccountLocked
 - Wherever the compiler checks that an action returns, a path that ends in `pass` counts as returning.
 - Like `return` and `raise`, `pass` is a keyword reserved everywhere.
 
-`pass` can pass an error that the action lists in its `passes` clause, or that `passes @all` covers. It can also pass any error the action lists in its `raises` clause: an action can pass along anything it could raise itself, without listing it twice. Passing any other error is a compile-time error.
+`pass` can pass any error that the action's `raises` clause lists, or that `raises @all` covers. Passing any other error is a compile-time error.
 
-`pass` can also take an unchecked result, if its type is compatible with the action's return type: its value type must be compatible with the action's return type, and every error it may hold must be one the action can pass. If the result holds an error, `pass` passes it along. If it holds a value, `pass` returns that value, as `return` would:
-
-```cant
-action FindUserByEmail(email: TEXT): User passes UserNotFound, AccountLocked
-    body
-        pass FindUser(email)   // returns the User, or passes the error along
-```
+`pass` can also take an unchecked result, if its value type is compatible with the action's return type, and every error it may hold is one the action can pass. If the result holds an error, `pass` passes it along. If it holds a value, `pass` returns that value. So `pass FindUser(email)` does what `return FindUser(email)` does, and says that an error may be passed along.
 
 ### Ignoring an error
 
@@ -300,16 +320,21 @@ owner := ignore FindUser(ownerEmail)   // the result is kept, and marked as igno
 Prefix = (IsEmptyKeyword | IgnoreKeyword | "!" | "-"), Prefix | Fallback ;
 ```
 
-So `ignore FindUser(email).name` is `ignore (FindUser(email).name)`: the `.name` uses the unchecked result first, and panics if it holds an error. `ignore user` on its own line is an expression statement ([ADR 0007](0007-actions.md)). Like `isEmpty`, `ignore` is a keyword.
+So `ignore FindUser(email).name` is `ignore (FindUser(email).name)`: the `.name` uses the unchecked result, and `ignore` covers it, so the program panics if it holds an error. `ignore` binds more tightly than the binary operators, so `ignore Sqrt(x) + 1` ignores the error from `Sqrt`, but ignoring the error from a division needs parentheses, as in `ignore (total / count)`. `ignore user` on its own line is an expression statement ([ADR 0007](0007-actions.md)). Like `isEmpty`, `ignore` is a keyword.
 
-`ignore` applies to every error the value may hold. It cannot name particular errors to ignore.
+`ignore` applies to every error the value may hold, and to every unchecked result used inside its operand. It cannot name particular errors to ignore.
 
-`ignore` is housekeeping: it marks a potential error as one the program has deliberately chosen not to handle. It does not handle the error, and it does not prevent panics. If `user` holds an error and the program later uses it, the program still panics. `ignore` does not narrow: after `ignore user`, `user` keeps its error return type, as `owner` does after `owner := ignore FindUser(ownerEmail)`, so it still cannot be returned until it has been checked. Unlike `return`, `raise` and `pass`, `ignore` does not end the action.
+`ignore` says that the program does not expect the error, and accepts a panic if it is wrong. The program can then use the result without checking it or listing its errors:
 
-Calling an action that can raise or pass an error, without assigning or otherwise using its result, is also an ignore, as if `ignore` were written:
+- `owner := ignore FindUser(ownerEmail)` marks the result that `owner` holds, so every use of `owner` is allowed, and panics if `owner` holds an error.
+- `ignore user` marks `user` for the rest of the block it is in, and the blocks inside that.
+
+`ignore` does not prevent the panic, and does not narrow: `owner` keeps its error return type, so the program can still check it with `instanceOf`. A result that is ignored and never used does not panic. Unlike `return`, `raise` and `pass`, `ignore` does not end the action.
+
+Calling an action that can give an error, without assigning or otherwise using its result, also ignores each error that the calling action does not list in its `raises` clause, as if `ignore` were written. The errors it does list are deferred (see Deferring an error):
 
 ```cant
-SendReceipt(invoice)   // the same as: ignore SendReceipt(invoice)
+SendReceipt(invoice)   // the same as: ignore SendReceipt(invoice), if none of its errors are listed
 ```
 
 ### Unhandled errors
@@ -318,8 +343,9 @@ Every result that may hold an error must have some kind of handling. A result is
 
 - checks it with `instanceOf` (see Handling an error),
 - passes it along with `pass`,
-- ignores it with `ignore`, or by calling the action without using its result, or
-- uses it, which panics if it holds an error.
+- ignores it with `ignore`,
+- calls the action without using its result, which defers the errors that are listed and ignores the rest, or
+- uses it, when each error it may still hold is listed in the action's `raises` clause, which defers the error (see Deferring an error).
 
 A result that has none of these, such as one given to an identifier that is never read, checked or ignored, is a compile-time error:
 
@@ -328,7 +354,7 @@ user := FindUser(email)   // error: the result is never handled
 return "Done"
 ```
 
-Every error a result may hold must be handled. A result that is checked for some of its errors, and then neither checked for the rest nor passed, ignored or used, is a compile-time error for the errors that were not checked. `instanceOf ERROR` checks for every error at once.
+Every error a result may hold must be handled. A result that is checked for some of its errors, and then neither checked for the rest nor passed, ignored or deferred, is a compile-time error for the errors that were not checked. `instanceOf ERROR` checks for every error at once.
 
 ```cant
 result := FindUser(email)
@@ -366,13 +392,13 @@ return result               // valid: result is narrowed to its value type
 
 Panics are handled by the interpreter, not by the program. A program cannot catch or recover from a panic. The interpreter decides what happens when one occurs, including what the panic stops and what the trigger that started the action reports to an HTTP caller, as it decides how a refused `auth` rule is reported ([ADR 0010](0010-security.md)).
 
-Cant has no transactions. When an action raises an error, passes one along or panics, nothing it has already done is undone.
+Cant has no transactions. When an action raises an error, defers one, passes one along or panics, nothing it has already done is undone.
 
 A facet that cannot be derived ([ADR 0017](0017-faceted-types.md)), such as the contents of an entity whose `@id` no longer exists, panics. It is not an error that a program can check, pass or ignore ([ADR 0029](0029-accessing-facets.md)).
 
 ### Errors that reach a trigger
 
-An error raised or passed by the action a trigger runs goes back to the trigger's source, which may handle it or pass it on to the interpreter ([ADR 0025](0025-trigger-sources.md)).
+An error that the action a trigger runs ends with goes back to the trigger's source, which may handle it or pass it on to the interpreter ([ADR 0025](0025-trigger-sources.md)).
 
 ### Built-in errors
 
@@ -389,28 +415,25 @@ The language has a fixed set of **built-in errors** for the runtime errors that 
 | `UnknownField` | A value is assigned to a field that the model does not have, named by an expression ([ADR 0027](0027-object-shapes.md)) |
 | `CardinalityViolation` | A change to a relationship, or a delete, would break a relation's cardinality ([ADR 0035](0035-entity-relationships.md)) |
 
-Built-in errors are handled like any other error: they can be checked with `instanceOf`, passed, ignored or used. Each comes from a construct that already has a way to give an error:
+Built-in errors are handled like any other error: they can be checked with `instanceOf`, deferred, passed or ignored. Each comes from a construct that already has a way to give an error:
 
 - `DivisionByZero` and `FractionalModulo` are part of the result of `/` and `%` (see Errors from operators).
 - `InvalidEnumValue` comes from converting a value to an enum ([ADR 0013](0013-enums.md)), and only when the compiler cannot tell that the value is one of the enum's values, so passing or returning an enum value or a constant expression never gives it.
   - When an argument is converted, it is part of the call's result, as if the action listed it in `raises`.
-  - When a `return` converts its value, the error is raised from the action, as statements raise theirs (below), so the action must list `InvalidEnumValue` in its `raises` clause. Leaving it out is a compile-time error. A `return` cannot be ignored, so, unlike a statement, there is no way around listing it.
+  - When a `return` converts its value, the error is raised from the action, as statements raise theirs (below), so the action must list `InvalidEnumValue` in its `raises` clause. Leaving it out is a compile-time error. Unlike an assignment or a `delete`, a `return` cannot have `ignore` before it, and `ignore` before the returned value does not cover its conversion, so there is no way around listing it.
 - `CardinalityViolation` is raised from the action when a change to a relationship, or a delete, would break a cardinality, including a call to `add` or `remove` on a to-many navigation field ([ADR 0035](0035-entity-relationships.md)), as statements raise their errors (below): the action must list it in `raises`, unless the change is ignored.
 - `DefaultUnavailable` is raised from the action when an object is created and a default cannot be worked out ([ADR 0027](0027-object-shapes.md)), as `IndexBeforeStart`, `RequiredField` and `UnknownField` are raised by statements (below): the action must list it in `raises`, unless the creation is ignored.
 
 A program can also raise a built-in error itself, if it lists it in `raises`, as with a declared error.
 
-The built-in errors live in a module, `cant::Errors`, which a program imports like any other module ([ADR 0006](0006-imports.md)), as it does `cant::Collections` ([ADR 0021](0021-collections.md)). It is declared in Cant, in `stdlib/Errors.cant` in `@dancrumb/cant-compiler`, as an `export error` with no `data` for each built-in error. A program must import `cant::Errors` before it can name a built-in error, such as in `raises`, `raise` or `instanceOf`. An operator or statement can still raise a built-in error in a program that has not imported it, and the program can still handle it with `instanceOf ERROR`, `pass` with `passes @all`, `ignore`, or by using it. The examples here import it `into Errors`, so its errors are named as in `Errors::DivisionByZero`; without `into`, they would be placed in the current namespace. Their names are not reserved, so a program can declare its own error with the same name in its own namespace:
+The built-in errors live in a module, `cant::Errors`, which a program imports like any other module ([ADR 0006](0006-imports.md)), as it does `cant::Collections` ([ADR 0021](0021-collections.md)). It is declared in Cant, in `stdlib/Errors.cant` in `@dancrumb/cant-compiler`, as an `export error` with no `data` for each built-in error. A program must import `cant::Errors` before it can name a built-in error, such as in `raises`, `raise` or `instanceOf`. An operator or statement can still raise a built-in error in a program that has not imported it, and the program can still handle it with `instanceOf ERROR`, `raises @all`, or `ignore`. The examples here import it `into Errors`, so its errors are named as in `Errors::DivisionByZero`; without `into`, they would be placed in the current namespace. Their names are not reserved, so a program can declare its own error with the same name in its own namespace:
 
 ```cant
 import cant::Errors into Errors
 
 action Average(total: NUMBER, count: NUMBER): NUMBER raises Errors::DivisionByZero
     body
-        average := total / count
-        if average instanceOf Errors::DivisionByZero
-            raise Errors::DivisionByZero
-        return average      // valid: average is narrowed to NUMBER
+        return total / count      // ends with DivisionByZero if count is 0
 ```
 
 `IndexBeforeStart`, `RequiredField` and `UnknownField` come from assignment and `delete` statements ([ADR 0007](0007-actions.md)), which give no result that a program could check. When such a statement fails, the error is raised from the action, as if the action had a `raise` statement at that point, unless the statement is ignored with `ignore`. As with `raise`, an action whose statement can raise such an error must list it in its `raises` clause, unless the statement is ignored. Otherwise it is a compile-time error:
@@ -435,7 +458,7 @@ When an ignored assignment or `delete` fails, it changes nothing, and the action
 
 ### Errors from operators
 
-Operators ([ADR 0019](0019-operators.md)) have a defined set of errors that they can raise, such as for division by zero. An operator that can raise an error behaves like a call to an action whose `raises` clause lists those errors: its result can be checked, and using it unchecked when it holds an error panics. `/` can raise `DivisionByZero`, including when it divides a `DURATION` ([ADR 0026](0026-dates-and-times.md)), and `%` can raise `DivisionByZero` and `FractionalModulo`. Because such a result is unchecked, the rules for `return` apply to it: `return total / count` is a compile-time error unless the compiler knows `count` is a non-zero constant, and the program must check the result first, or use it outside the `return` (see Returning a checked result).
+Operators ([ADR 0019](0019-operators.md)) have a defined set of errors that they can raise, such as for division by zero. An operator that can raise an error behaves like a call to an action whose `raises` clause lists those errors: its result can be checked, and using it unchecked defers its errors, so they must be listed or ignored (see Deferring an error). `/` can raise `DivisionByZero`, including when it divides a `DURATION` ([ADR 0026](0026-dates-and-times.md)), and `%` can raise `DivisionByZero` and `FractionalModulo`. So `total / count` can be used in an action that lists `DivisionByZero`, or as `ignore (total / count)`, or once it has been checked, but is otherwise a compile-time error, unless the compiler knows that `count` is a non-zero constant.
 
 When the right-hand side of `/` or `%` is a constant expression, one the compiler can work out, and its value is not zero, as in `total / 2`, `n % -3` or `seconds / (60 * 60)`, dividing by zero cannot happen. The compiler treats that operation as raising no division-by-zero or modulo-by-zero error. A constant expression is made of literals, enum values ([ADR 0013](0013-enums.md)), operators applied to constant expressions, strings that only interpolate constant expressions ([ADR 0008](0008-strings.md)), object values whose members' values are all constant expressions ([ADR 0021](0021-collections.md), [ADR 0027](0027-object-shapes.md)), and identifiers whose values the compiler knows because they were given a constant expression, including top-level constants ([ADR 0034](0034-top-level-constants.md)). Identifiers are immutable ([ADR 0030](0030-mutability.md)), so such an identifier keeps its known value:
 
@@ -456,11 +479,13 @@ Dividing by a constant expression whose value is zero, with `/` or `%`, as in `n
 ## Consequences
 
 - The errors an action can return are part of its signature, so a caller can see every error it may have to deal with, and the compiler checks that each one is handled.
-- Every potential error must be handled, by checking, passing, ignoring or using it, so an error cannot be lost by accident. A program that does not want to handle an error has to say so, with `ignore` or by not using a call's result.
-- Errors are passed along only with `pass`, and only those the signature allows, so an error never travels up through an action that did not expect it.
+- Every potential error must be handled, by checking, deferring, passing or ignoring it. A program that does not want to handle an error has to say so, with `ignore`, in its `raises` clause, or by not using a call's result. A call on its own line can still lose an error silently, but only one that the calling action does not list.
+- An action can leave an error to its caller by naming it once in its signature, rather than checking for it at every use. An error only travels up through actions whose signatures list it. The cost is that an action can end at any use of an unchecked result, which only its signature and the called action's show, not the line itself.
+- Adding an error to a `raises` clause changes what the calls on their own lines in that action do: they end the action with that error, where they ignored it before. With `raises @all`, every such call does.
+- A result can't cause a panic by holding an error unless the program ignored it, so every place where that can happen is marked with `ignore`.
 - Errors are checked with `instanceOf` and narrowing, the same tools a program uses for optionals and `UNKNOWN`, so there is no separate `try`/`catch` construct to learn.
-- Arithmetic is stricter than in most languages. A division by anything other than a non-zero constant gives a result that must be checked before it can be returned, and assignments and `delete`s by expression must declare or ignore their errors.
-- `passes @all` saves listing errors, but its callers still have to handle every error, so it does not weaken checking further up.
+- Arithmetic is stricter than in most languages. A division by anything other than a non-zero constant gives a result that must be checked, or whose errors must be listed or ignored, and assignments and `delete`s by expression must declare or ignore their errors.
+- `raises @all` saves listing errors, but its callers still have to handle every error, so it does not weaken checking further up.
 - Panics cannot be caught by a program. The interpreter decides what a panic stops and how it is reported, so a program cannot rely on what happens after one, and nothing is rolled back.
-- `error`, `ERROR`, `raise`, `pass`, `ignore` and `assert` become keywords reserved everywhere, and `raises`, `passes`, `data` and `with` become contextual keywords. The parser needs error declarations, error clauses on signatures, and the new statements.
+- `error`, `ERROR`, `raise`, `pass`, `ignore` and `assert` become keywords reserved everywhere, and `raises`, `data` and `with` become contextual keywords. The parser needs error declarations, `raises` clauses on signatures, and the new statements.
 - The built-in errors live in `cant::Errors`, so a program has to import it to name one, but a program that never names a built-in error does not need it.

@@ -19,7 +19,7 @@ An action can declare **type parameters** after its name, each optionally with a
 
 ```ebnf
 ActionSignature   = Identifier, ["<", TypeParameter, {",", TypeParameter}, ">"],
-                    "(", [ParameterList], ")", ":", ReturnType, ["?"], [ErrorClauses] ;
+                    "(", [ParameterList], ")", ":", ReturnType, ["?"], [RaisesClause] ;
 TypeParameter     = Identifier, [":", TypeRef] ;
 TypeRef           = … | GenericType ;
 GenericType       = Name, "<", TypeRef, {",", TypeRef}, ">" ;

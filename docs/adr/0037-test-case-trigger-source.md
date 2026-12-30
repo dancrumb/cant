@@ -12,8 +12,8 @@ That is what a trigger source does: it causes a trigger to run its action ([ADR 
 Cant already has some of the pieces a test needs to check its work:
 
 - `assert` panics when its condition is `false`, and can carry a message ([ADR 0023](0023-error-handling.md)).
-- `@result` holds what a trigger's action returned, or the error it raised or passed ([ADR 0024](0024-built-in-values.md)), but which of a trigger's settings can use it is still open.
-- An error that the action raises or passes goes back to the trigger's source, which decides what happens ([ADR 0025](0025-trigger-sources.md)).
+- `@result` holds what a trigger's action returned, or the error it ended with ([ADR 0024](0024-built-in-values.md)), but which of a trigger's settings can use it is still open.
+- An error that the action ends with goes back to the trigger's source, which decides what happens ([ADR 0025](0025-trigger-sources.md)).
 - A panic can't be caught by the program, and is handled by the interpreter ([ADR 0023](0023-error-handling.md)).
 
 ## Decision
@@ -129,12 +129,12 @@ trigger ChargeCard on TestCase
 
 ### `@result` and `@error`
 
-In an assertion, `@result` is what [ADR 0024](0024-built-in-values.md) says it is: a value of an error return type, holding either the value the action returned or the error it raised or passed. Using it as a value, as in `@result == 60`, uses an unchecked result. If it holds an error, that panics ([ADR 0023](0023-error-handling.md)), and the test case fails.
+In an assertion, `@result` is what [ADR 0024](0024-built-in-values.md) says it is: a value of an error return type, holding either the value the action returned or the error it ended with. An assertion can use it as a value without checking it, as in `@result == 60`, though an action would have to list or ignore its errors to do that ([ADR 0023](0023-error-handling.md)). If it holds an error, that panics, and the test case fails. The same goes for any other unchecked result that an assertion uses, such as a call's.
 
-`@error` is a built-in value that `TestCase` provides. It holds the error the action raised or passed, if there was one:
+`@error` is a built-in value that `TestCase` provides. It holds the error the action ended with, if there was one:
 
-- Its type is an optional of the action's errors: any of the errors in the action's `raises` and `passes` clauses, or any `ERROR` if the action has `passes @all` ([ADR 0023](0023-error-handling.md)).
-- It is empty when the action returned a value, so `isEmpty @error` is `true` exactly when the action raised or passed no error.
+- Its type is an optional of the action's errors: any of the errors in the action's `raises` clause, or any `ERROR` if the action has `raises @all` ([ADR 0023](0023-error-handling.md)).
+- It is empty when the action returned a value, so `isEmpty @error` is `true` exactly when the action gave no error.
 - Like any optional, it must be checked with `isEmpty` before it is used as an error, and `instanceOf` then tells which error it is ([ADR 0016](0016-handling-optional-values.md), [ADR 0033](0033-unknown-type.md)). A value narrowed to a specific error has its `data` ([ADR 0023](0023-error-handling.md)).
 - Using `@error` in a test case whose action can give no errors is a compile-time error, since it could never hold one.
 - `@error` can only be used in a test case's `assertions`. Anywhere else it is a compile-time error ([ADR 0024](0024-built-in-values.md)).
@@ -147,7 +147,7 @@ In an assertion, `@result` is what [ADR 0024](0024-built-in-values.md) says it i
 
 - its `auth` rule is `false`, since its action doesn't run;
 - its action panics, such as when an `assert` in it fails ([ADR 0023](0023-error-handling.md));
-- its action raises an error or passes one along, unless one of its assertions uses `@error`. A test case that uses `@error` expects that the action may give an error, so the assertions decide;
+- its action ends with an error, unless one of its assertions uses `@error`. A test case that uses `@error` expects that the action may give an error, so the assertions decide;
 - one of its assertions is `false`, or evaluating one panics.
 
 Otherwise, it passes.
@@ -183,7 +183,7 @@ When the interpreter runs a program's tests:
 - **No defined order.** Test cases run in no defined order, and the interpreter may run several at the same time. Since each has its own storage, a test case can't depend on another having run.
 - **Native module state is shared.** Storage is fresh for each test case, but a native module's own state isn't ([ADR 0036](0036-native-modules.md)): the module is loaded once for the whole run, and its state is shared by every test case, which may be running at the same time. A native module that keeps state has to allow for that, as it does for interleaving triggers ([ADR 0036](0036-native-modules.md)).
 - **Set-up.** There is no separate set-up or tear-down. Set-up that several test cases share is an action that each test action calls, and fresh storage makes tear-down unnecessary.
-- **Reporting.** The interpreter reports each test case by its `name`, as passed or failed. A failed test case is reported with why it failed: the message of its failing assertion, the panic, with the message of a failing `assert` if there is one, the error its action raised or passed, or its `auth` rule being `false`. How a program's tests are chosen, such as all of them, those in some modules or those whose names match a pattern, and the format of the report, are up to the interpreter.
+- **Reporting.** The interpreter reports each test case by its `name`, as passed or failed. A failed test case is reported with why it failed: the message of its failing assertion, the panic, with the message of a failing `assert` if there is one, the error its action ended with, or its `auth` rule being `false`. How a program's tests are chosen, such as all of them, those in some modules or those whose names match a pattern, and the format of the report, are up to the interpreter.
 
 ## Deferred
 

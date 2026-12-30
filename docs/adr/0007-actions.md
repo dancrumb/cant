@@ -39,7 +39,7 @@ Blocks are delimited by indentation, not braces. This replaces the earlier `{ ..
 ### Signatures
 
 ```ebnf
-ActionSignature    = Identifier, "(", [ParameterList], ")", ":", ReturnType, [ErrorClauses] ;
+ActionSignature    = Identifier, "(", [ParameterList], ")", ":", ReturnType, [RaisesClause] ;
 ReturnType         = VoidKeyword | TypeRef, ["?"] ;
 ParameterList      = Parameter, {",", Parameter} ;
 Parameter          = Identifier, "?", ":", TypeRef, [DefaultValue]
@@ -54,7 +54,7 @@ DefaultValue       = ":=", Expression ;
 - A default value can be any expression whose type is compatible with the parameter's ([ADR 0020](0020-action-parameters.md)).
 - A default value follows `:=`, the assignment operator. The source EBNF calls it `?assign?`. `:=` gives a name its value, as it also does in a trigger's `arguments` ([ADR 0009](0009-triggers.md)), and the tokenizer classes it as an operator.
 - How parameters behave inside an action, and how callers pass arguments to them, is described in [ADR 0020](0020-action-parameters.md).
-- After the return type, `raises` and `passes` clauses list the errors the action can return. `ErrorClauses` is defined in [ADR 0023](0023-error-handling.md).
+- After the return type, a `raises` clause lists the errors the action can give its caller. `RaisesClause` is defined in [ADR 0023](0023-error-handling.md).
 
 ### Types
 

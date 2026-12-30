@@ -165,7 +165,7 @@ Changes that native code makes later through a reference, such as adding a prope
 
 ### Errors
 
-A native action lists the errors it can raise in its `raises` clause, as any action does ([ADR 0023](0023-error-handling.md)). It can't have a `passes` clause, since it doesn't call Cant actions. A `passes` clause on a native action is a compile-time error.
+A native action lists the errors it can raise in its `raises` clause, as any action does ([ADR 0023](0023-error-handling.md)). It must name each one: `raises @all` on a native action is a compile-time error, so that anything else its code throws can be told apart as a bug.
 
 Native code raises one of those errors by throwing a `CantError` from the native API, or rejecting its `Promise` with one. The call's result then holds that error, exactly as if a Cant action had raised it. A `CantError` names one of the action's errors, and gives its `data`, which is checked against the error's `data` model like any other value.
 

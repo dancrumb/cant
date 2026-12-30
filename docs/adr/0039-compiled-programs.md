@@ -11,7 +11,7 @@ The interpreter needs most of what the compiler works out. If it read Cant sourc
 
 - An object value given where a model is expected becomes an object of that model, with its fields' defaults filled in, and carries that model as its type at runtime ([ADR 0027](0027-object-shapes.md), [ADR 0033](0033-unknown-type.md)). The source only shows `{ … }`; the model comes from the type checker.
 - A text value given where an enum is expected is checked against the enum's values, and may raise `InvalidEnumValue` ([ADR 0013](0013-enums.md)).
-- Using the value of a result that holds an error panics ([ADR 0023](0023-error-handling.md)). Whether an expression is such a result is known only from the types.
+- Using the value of a result that holds an error ends the action with that error, or panics if the program ignored it ([ADR 0023](0023-error-handling.md)). Whether an expression is such a result is known only from the types.
 - Arguments are named, and may be left out for a default that can depend on other parameters ([ADR 0020](0020-action-parameters.md)). Which parameter each argument fills, and the order defaults are worked out in, are found by the compiler.
 
 Earlier ADRs also settle parts of what the interpreter is given:
@@ -233,8 +233,7 @@ Expressions are evaluated by one **evaluator**, in `@dancrumb/cant-shared` ([ADR
 interface ActionDeclaration {
   parameters: Parameter[];
   returns: TypeRef | { kind: "void" };
-  raises: SymbolId[];
-  passes: SymbolId[] | "all";
+  raises: SymbolId[] | "all";
   /** The order to work out defaults in, as indexes into `parameters`. */
   defaultOrder: number[];
   implementation:
@@ -258,7 +257,7 @@ An action's body, defaults, trigger arguments, `auth` rules and assertions are h
   - `construct`, which makes an object value into an object of a model, filling in defaults ([ADR 0027](0027-object-shapes.md));
   - `copyToMap`, which makes a new map from the fields of an object of a named model, where one is given for a `{UNKNOWN}` ([ADR 0027](0027-object-shapes.md));
   - `toEnum`, which checks a value against an enum's values, where a value of its value type is given for an enum ([ADR 0013](0013-enums.md));
-  - `unwrap`, where the value of a result that may hold an error is used without being checked, which panics if it holds one ([ADR 0023](0023-error-handling.md));
+  - `unwrap`, where the value of a result that may hold an error is used without being checked. If it holds one, the action ends with that error, or, if the node is marked `ignored`, the program panics ([ADR 0023](0023-error-handling.md));
   - the element type of each array, map and set value, so an empty collection has the type it was given ([ADR 0021](0021-collections.md), [ADR 0033](0033-unknown-type.md)).
 - **Positions are kept.** Every statement and expression keeps its `SourcePosition`, so the interpreter can say where a panic, a failed assertion or a boundary failure happened.
 

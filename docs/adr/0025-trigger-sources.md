@@ -49,7 +49,7 @@ Each source provides values to the built-ins that describe what caused the trigg
 | Events | `@message`, the message that describes the event that occurred |
 | Queues | `@message`, the message taken from the queue |
 | Program start | None |
-| Test cases ([ADR 0037](0037-test-case-trigger-source.md)) | `@error`, the error the action raised or passed, if any |
+| Test cases ([ADR 0037](0037-test-case-trigger-source.md)) | `@error`, the error the action ended with, if any |
 
 A trigger can only use the built-ins its own source provides. Using any other, such as `@request` in a trigger `on Start`, is a compile-time error. The type of each built-in, and so what a program can read from it, such as a request's path parameters, query, headers and body, is defined by the trigger source as part of its definition.
 
@@ -61,7 +61,7 @@ How a trigger source is implemented, such as how it listens for HTTP requests or
 
 ### Errors that reach a trigger
 
-When the action a trigger runs ends by raising an error or passing one along ([ADR 0023](0023-error-handling.md)), the error goes back to the trigger's source. What happens next is up to the source. It may handle the error itself, or pass it on to the interpreter, which then decides what happens. A trigger has no way to handle an error of its own, so the program has no say in either case.
+When the action a trigger runs ends with an error ([ADR 0023](0023-error-handling.md)), the error goes back to the trigger's source. What happens next is up to the source. It may handle the error itself, or pass it on to the interpreter, which then decides what happens. A trigger has no way to handle an error of its own, so the program has no say in either case.
 
 Earlier ADRs already constrain trigger sources:
 

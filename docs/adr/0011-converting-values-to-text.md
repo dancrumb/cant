@@ -104,7 +104,7 @@ error UserNotFound
 "${problem}"  // "DivisionByZero", when problem is a narrowed DivisionByZero, which has no data
 ```
 
-A result that has not been checked is used, not converted, when it is interpolated, so it panics if it holds an error ([ADR 0023](0023-error-handling.md)).
+A result that has not been checked is used, not converted, when it is interpolated, so if it holds an error, the error is deferred to the action's caller, or panics if it was ignored ([ADR 0023](0023-error-handling.md)).
 
 ### Extended types
 

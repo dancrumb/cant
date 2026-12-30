@@ -23,7 +23,7 @@ Cant has a formatter. It prints a module from its syntax tree in the layout belo
 - **Literals** are kept as written: a number keeps its base, separators and exponent, and a string keeps its escapes. Interpolations inside a string are formatted like any other expression.
 - **Collections:** an array, set or object value written on one line stays on one line. One that spans lines has each item on its own line, indented one level, with a trailing comma, and its closing bracket on its own line, lined up with the line that opens it. An empty collection is `[]`, `{}` or `SET()`, unless it holds comments.
 - **Line length:** the formatter never wraps a line or joins lines. The only line breaks it adds are in collections that already span lines.
-- **Order:** declarations, statements and the lines of a block keep their order. A trigger's `auth`, `arguments`, `parameters` and `assertions` blocks, and an action's `raises` and `passes` clauses, keep the order the source gives them.
+- **Order:** declarations, statements and the lines of a block keep their order. A trigger's `auth`, `arguments`, `parameters` and `assertions` blocks, and the errors in an action's `raises` clause, keep the order the source gives them.
 
 ### Comments and blank lines
 
