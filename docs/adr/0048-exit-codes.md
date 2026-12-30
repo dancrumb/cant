@@ -23,9 +23,10 @@ action Main(): NUMBER
 trigger Main on Start   // the program exits with 3
 ```
 
+- **The return type** must be `NUMBER` or `VOID`. A `Start` trigger whose action returns anything else, including `NUMBER?`, is a compile-time error.
 - **A `NUMBER`** is the exit code, and so is an enum value whose member's value is a `NUMBER` ([ADR 0013](0013-enums.md)). It must be a whole number from -128 to 255. Any other number panics, rather than being cut down to fit, since that could turn a failure, such as 256, into 0.
 - **A negative number** counts back from 256, as operating systems take it, so -1 is 255.
-- **Anything else** gives 0: no value, from an action that returns `VOID` or an empty optional, or a value of another type.
+- **`VOID`** gives 0.
 - **Several `Start` triggers.** They all run, one after another, whatever the ones before them return. The program's exit code is the first that isn't 0, or 0 if they all are.
 - **Errors and panics.** A program that panics, or whose `Start` trigger's action ends with an error, exits with 1, whatever its other triggers returned.
 
@@ -37,6 +38,6 @@ Only `Start` triggers give an exit code. What other sources do with the value an
 
 - A program can report how it went to the shell or script that ran it, by returning a number.
 - An action that returns a `NUMBER` for another reason sets the exit code when a `Start` trigger runs it. To avoid that, the trigger has to run an action that calls it and returns nothing.
-- A value of another type is ignored without a warning, so a program that returns `"1"` exits with 0.
+- A mistake such as returning `"1"` is found when the program is compiled, rather than quietly exiting with 0. The cost is that an action that returns another type, such as one that other actions also call, needs a wrapper before a `Start` trigger can run it.
 - 1 and 2 have meanings of their own to `cant run`, so a program that returns either can't be told apart, by its exit code alone, from one that panicked or couldn't be read.
 - A number out of range is only found when the program runs, not when it is compiled.

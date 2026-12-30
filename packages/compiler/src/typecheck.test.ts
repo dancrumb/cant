@@ -498,3 +498,28 @@ test("checks calls against cant::Time's declarations", () => {
     ['type-mismatch 9:40', 'type-mismatch 10:68', 'unhandled-result 8:9'],
   );
 });
+
+test("checks that a Start trigger's action returns NUMBER or VOID", () => {
+  const starts = (returns: string, value: string, source = 'Start'): string[] =>
+    problems(
+      'enum Code',
+      '    ok := 0',
+      '    failed := 3',
+      'error Broken',
+      `action Main(flag?: BOOLEAN := true): ${returns}`,
+      '    body',
+      '        if !flag',
+      `            return ${value}`,
+      `        return ${value}`,
+      `trigger Main on ${source}`,
+    );
+  assert.deepEqual(starts('VOID', ''), []);
+  assert.deepEqual(starts('NUMBER', '1'), []);
+  // An enum value can be used where its value type is expected (docs/adr/0013-enums.md).
+  assert.deepEqual(starts('Code', 'Code.failed'), []);
+  assert.deepEqual(starts('TEXT', '"1"'), ['start-return-type 10:9']);
+  assert.deepEqual(starts('NUMBER?', '1'), ['start-return-type 10:9']);
+  assert.deepEqual(starts('[NUMBER]', '[1]'), ['start-return-type 10:9']);
+  // Only Start triggers give an exit code.
+  assert.deepEqual(starts('TEXT', '"1"', 'Schedule'), []);
+});

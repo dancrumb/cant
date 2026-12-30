@@ -133,7 +133,7 @@ export async function run(program: CompiledProgram, options: RunOptions): Promis
 
 /**
  * The exit code a `Start` trigger's action gives (docs/adr/0048-exit-codes.md): the
- * NUMBER it returns, or 0 if it returns anything else. A negative one counts back from 256, as
+ * NUMBER it returns, or 0 if it returns VOID, the only other type the compiler allows. A negative one counts back from 256, as
  * operating systems take it, so -1 is 255.
  */
 function exitCodeOf(result: RuntimeValue, trigger: CompiledTrigger): number {

@@ -472,9 +472,8 @@ test("gives the exit code its Start triggers' actions return", async () => {
   assert.equal(await exit(number(-1)), 255);
   assert.equal(await exit(number(-128)), 128);
   assert.equal(await exit(returns({ kind: 'enum', enum: 'main.cant#Code', value: { kind: 'number', value: 4 } })), 4);
-  // Nothing, or a value that isn't a number, is 0.
+  // An action that returns VOID gives 0.
   assert.equal(await exit(body([], 0, [])), 0);
-  assert.equal(await exit(returns({ kind: 'text', value: '7' })), 0);
   // The first that isn't 0, though the later triggers still run.
   assert.equal(await exit(number(0), number(2), number(3), number(0)), 2);
   for (const bad of [1.5, 256, -129]) {

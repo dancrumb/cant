@@ -591,6 +591,20 @@ class TypeChecker {
       }
     }
 
+    // A `Start` trigger's action gives the program's exit code (docs/adr/0048-exit-codes.md).
+    if (trigger.source.value === "Start" && action?.type === "action") {
+      const returned = this.returnType(action);
+      if (returned.kind !== "void" && !this.assignable(returned, NUMBER)) {
+        this.report(
+          error(
+            "start-return-type",
+            `A \`Start\` trigger's action must return NUMBER, as the program's exit code, or VOID, but ${action.name.value} returns ${describe(returned)}.`,
+            trigger.action.position,
+          ),
+        );
+      }
+    }
+
     if (trigger.auth !== undefined) {
       this.condition(trigger.auth, facts, "An `auth` rule");
     }
