@@ -125,6 +125,10 @@ So using a secret never fails, and no action needs to raise an error for one. A 
 
 `cant check` and `cant build` read no secrets. A compiled program ([ADR 0039](0039-compiled-programs.md)) holds each secret's name, type and store, and never a value. `COMPILED_FORMAT` becomes 3.
 
+### Tests
+
+A test run reads no secrets, and never loads a store. A `TestCase` ([ADR 0037](0037-test-case-trigger-source.md)) gives the values it needs in its `secrets` parameter, and revealing a secret that it doesn't give panics ([ADR 0052](0052-running-tests.md)).
+
 ### Reading JSON
 
 A secret whose type is a model is read as a JSON object. Each field is read as its type says:
@@ -154,7 +158,6 @@ A secret whose type is a model is read as a JSON object. Each field is read as i
 - **Secrets inside other values**, such as a model with a `SECRET` field.
 - **A key that differs from the name**, for stores whose names aren't Cant identifiers, such as `prod/db/login`. Until then, a store can map names itself.
 - **Reading a secret again** while the program runs, for secrets that are rotated.
-- **Secrets in tests.** How a `TestCase` ([ADR 0037](0037-test-case-trigger-source.md)) replaces a store is left until the interpreter runs them.
 
 ## Consequences
 

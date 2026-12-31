@@ -35,7 +35,7 @@ action SayHello(person: TEXT): VOID
 
 `IO::write` and its parameters are defined by [ADR 0042](0042-io.md).
 
-- **The same streams everywhere.** Each one stands for the same stream in every trigger and every action for as long as the program runs, since there is one process. Like every built-in value, a program can't assign it, and it never changes while a trigger runs ([ADR 0024](0024-built-in-values.md)).
+- **The same streams everywhere.** Each one stands for the same stream in every trigger and every action for as long as the program runs, since there is one process. In a test run, each test case has its own instead: an empty `@stdin`, and an `@stdout` and `@stderr` that are captured for the report ([ADR 0052](0052-running-tests.md)). Like every built-in value, a program can't assign it, and it never changes while a trigger runs ([ADR 0024](0024-built-in-values.md)).
 - **Always defined.** None of them is ever `NOTHING`, and none is optional. A process whose standard input is empty, or closed, still has `@stdin`. What reading from it, or writing to a closed stream, gives is decided by `cant::IO` ([ADR 0042](0042-io.md)).
 - **Where they can be used.** Anywhere, in any trigger and any action, but not in a constant expression, since they aren't known at compile time ([ADR 0034](0034-top-level-constants.md)). This is where `@now` can be used too.
 
@@ -56,7 +56,7 @@ The interpreter gives `cant::IO`'s native implementation each stream as the matc
 
 ## Deferred
 
-- **Test cases.** A `TestCase` can set `@now` ([ADR 0037](0037-test-case-trigger-source.md)). Whether it can also give its action streams of its own, such as to check what was written to `@stdout`, is left for later.
+- **Test cases.** A way for a `TestCase` ([ADR 0037](0037-test-case-trigger-source.md)) to give its action input on `@stdin`, or to check what it wrote to `@stdout`, is left for later.
 - **Other streams.** Streams that a program opens itself, such as to a network connection, and whether they share these types, are left to `cant::IO`. A `FILE` can already be read as a `ReadStream` ([ADR 0042](0042-io.md)).
 
 `cant::IO`'s actions, how text is encoded, what happens when a stream is closed or fails, and whether writes from several triggers are kept whole are decided by [ADR 0042](0042-io.md).

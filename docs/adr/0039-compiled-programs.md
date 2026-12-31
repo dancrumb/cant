@@ -40,7 +40,7 @@ Its TypeScript types are declared in `@dancrumb/cant-shared` ([ADR 0002](0002-sh
 ```ts
 interface CompiledProgram {
   /** The version of this structure. */
-  format: 4;
+  format: 5;
   /** Identifies this build, so that its source map can be matched with it. */
   build: string;
   /** The entry module. */
@@ -291,7 +291,7 @@ Alongside a compiled program, the compiler produces a **source map**, which hold
 
 ```ts
 interface SourceMap {
-  format: 4;
+  format: 5;
   /** The build of the compiled program this source map belongs to. */
   build: string;
   /** Each module's source, by its module ID. */

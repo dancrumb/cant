@@ -41,7 +41,7 @@ trigger InvoiceTotal on TestCase
 | | |
 | --- | --- |
 | **Name** | `TestCase` |
-| **Parameters** | `name: TEXT`, required; `subject`, optional, a subject entity (below); `now: DATE_TIME`, optional; `seed: NUMBER`, optional |
+| **Parameters** | `name: TEXT`, required; `subject`, optional, a subject entity (below); `now: DATE_TIME`, optional; `seed: NUMBER`, optional; `secrets`, optional, an object value (below) |
 | **Built-in values** | `@error` (below) |
 
 - **`name`.** The test case's name, which is how the test case is reported. Like every source parameter, it must be a constant expression ([ADR 0025](0025-trigger-sources.md)), so it can be built from top-level constants, as in `"${suite}: totals the line items"` ([ADR 0034](0034-top-level-constants.md)). Since the compiler knows every name, two test cases with the same name in one program are a compile-time error.
@@ -49,6 +49,7 @@ trigger InvoiceTotal on TestCase
 - **`subject`.** The subject the test case runs as, which becomes `@subject` (see [Choosing the subject](#choosing-the-subject)). When it is left out, `@subject` is `@anonymous`.
 - **`now`.** The instant `@now` holds for the test case ([ADR 0026](0026-dates-and-times.md)). Without it, `@now` is the instant the test case started.
 - **`seed`.** The seed for the random numbers that `cant::Math` gives in the test case, so they are the same every time it runs ([ADR 0047](0047-math.md)). Without it, they are different each time.
+- **`secrets`.** The values of the secrets that the test case uses, by name, as in `secrets := { API_KEY := "test-key" }`. A test run never reads the real ones, and revealing one that isn't given panics ([ADR 0052](0052-running-tests.md)).
 - **Built-in values.** `TestCase` provides `@error`, and gives `@subject` its value. Using `@request` or `@message` in a test case is a compile-time error. `@result` is available, as in every trigger ([ADR 0024](0024-built-in-values.md)).
 - **`auth`.** A test case's `auth` block is evaluated against its subject, as on any other trigger ([ADR 0010](0010-security.md)). A test case whose `auth` rule is `false` fails (below).
 
@@ -181,9 +182,10 @@ When the interpreter runs a program's tests:
 - **Only `TestCase` fires.** No other trigger source fires, so triggers `on Start`, on HTTP requests and on any other source do nothing. A test that needs what a `Start` trigger's action does calls that action itself.
 - **Fresh storage for each test case.** Each test case starts with empty storage for entities and files ([ADR 0015](0015-files.md), [ADR 0022](0022-entities.md)), which holds only its subject, if it has one (see [Choosing the subject](#choosing-the-subject)). The interpreter keeps it in memory, in place of the program's data stores, which a test run never initializes or uses ([ADR 0050](0050-data-stores.md)). Its storage is thrown away when it ends, whether it passes or fails. So nothing one test case stores can be seen by another, and nothing has to be undone, though Cant has no transactions ([ADR 0023](0023-error-handling.md)).
 - **No defined order.** Test cases run in no defined order, and the interpreter may run several at the same time. Since each has its own storage, a test case can't depend on another having run.
+- **Its own standard streams.** Each test case has an empty `@stdin`, and what it writes to `@stdout` and `@stderr` is captured, and reported if it fails ([ADR 0052](0052-running-tests.md)).
 - **Native module state is shared.** Storage is fresh for each test case, but a native module's own state isn't ([ADR 0036](0036-native-modules.md)): the module is loaded once for the whole run, and its state is shared by every test case, which may be running at the same time. A native module that keeps state has to allow for that, as it does for interleaving triggers ([ADR 0036](0036-native-modules.md)).
 - **Set-up.** There is no separate set-up or tear-down. Set-up that several test cases share is an action that each test action calls, and fresh storage makes tear-down unnecessary.
-- **Reporting.** The interpreter reports each test case by its `name`, as passed or failed. A failed test case is reported with why it failed: the message of its failing assertion, the panic, with the message of a failing `assert` if there is one, the error its action ended with, or its `auth` rule being `false`. How a program's tests are chosen, such as all of them, those in some modules or those whose names match a pattern, and the format of the report, are up to the interpreter.
+- **Reporting.** The interpreter reports each test case by its `name`, as passed or failed. A failed test case is reported with why it failed: the message of its failing assertion, the panic, with the message of a failing `assert` if there is one, the error its action ended with, or its `auth` rule being `false`. How `cant test` chooses which tests to run, and the format of its report, are decided by [ADR 0052](0052-running-tests.md).
 
 ## Deferred
 
@@ -201,7 +203,7 @@ When the interpreter runs a program's tests:
 - A test case names itself with a constant expression, so its name is known at compile time, and two test cases with the same name are caught before any test runs.
 - Test cases only run when the interpreter runs a program's tests, so a program can keep its tests alongside its code without them running in production. In a test run, no other source fires, so a test only does what its own action does.
 - Each test case has its own empty storage, holding only its subject, so test cases can't affect each other, can run in any order or at the same time, and need no tear-down. The cost is that every test case has to set up all the data it needs, and that native module state is still shared between them.
-- The language fixes what a test report says about each test case, but not how tests are chosen or how the report is formatted, which is left to the interpreter's tooling.
+- The language fixes what a test report says about each test case, but not how tests are chosen or how the report is formatted, which [ADR 0052](0052-running-tests.md) decides for `cant test`.
 - Role and permission predicates can't be tested in a test case's `auth` rule, only in an action that has created the memberships they need ([ADR 0032](0032-authentication.md), [ADR 0051](0051-storing-and-finding-entities.md)), and native actions can't be replaced with stand-ins, so code that reaches outside services needs its native modules to provide fakes.
 - A test case can describe its subject in place, as a literal object, so `auth` rules and actions that check `@subject` can be tested as a signed-in subject, as well as anonymously, without creating or loading entities, and without going through authentication.
 - The subject's fields are checked against its entity's model at compile time, like an anonymous model, so a missing or misspelled field is caught before any test runs.
