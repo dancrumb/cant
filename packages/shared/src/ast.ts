@@ -180,7 +180,15 @@ export interface SecretType extends Node {
 }
 
 /** A type: a base type, `UNKNOWN`, `SECRET`, an inline enum, a collection type, a generic type, or a named type. */
-export type TypeRef = BaseType | UnknownType | EnumType | ArrayType | MapType | SetType | SecretType | GenericType | Name;
+/** `PAGE(User)`, some of the entities that a query finds (docs/adr/0051-storing-and-finding-entities.md). */
+export interface PageType extends Node {
+  type: 'pageType';
+  position: Position;
+  entity: Name;
+}
+
+export type TypeRef = BaseType | UnknownType | EnumType | ArrayType | MapType | SetType | SecretType | GenericType | Name
+  | PageType;
 
 /** `ERROR`, the type of every error, on the right of `instanceOf` (docs/adr/0023-error-handling.md). */
 export interface ErrorType extends Node {
@@ -330,6 +338,97 @@ export interface SetValue extends Node {
   elements: Expression[];
 }
 
+// ----- Stored entities: docs/adr/0051-storing-and-finding-entities.md -----
+
+/** `field == value` in a `where` clause: a field of the entity, compared with an ordinary expression. */
+export interface FieldComparison extends Node {
+  type: 'fieldComparison';
+  position: Position;
+  field: Identifier;
+  operator: '==' | '!=' | '<' | '<=' | '>' | '>=' | 'in';
+  value: Expression;
+}
+
+/** `isEmpty field` in a `where` clause. */
+export interface FieldEmpty extends Node {
+  type: 'fieldEmpty';
+  position: Position;
+  field: Identifier;
+}
+
+/** `!isEmpty field` or `!( ... )` in a `where` clause. */
+export interface NegatedCondition extends Node {
+  type: 'negatedCondition';
+  position: Position;
+  condition: Condition;
+}
+
+/** Two or more conditions joined by the same operator. */
+export interface ConditionGroup extends Node {
+  type: 'conditionGroup';
+  position: Position;
+  operator: 'and' | 'or';
+  conditions: Condition[];
+}
+
+export type Condition = FieldComparison | FieldEmpty | NegatedCondition | ConditionGroup;
+
+/** A field to sort by. `direction` is present when it is written. */
+export interface OrderField extends Node {
+  type: 'orderField';
+  position: Position;
+  field: Identifier;
+  direction?: 'asc' | 'desc';
+}
+
+/** `pageOf User where active == true orderBy name offset 40 size 20` */
+export interface PageQuery extends Node {
+  type: 'pageOf';
+  position: Position;
+  entity: Name;
+  where?: Condition;
+  orderBy?: OrderField[];
+  offset?: Expression;
+  size: Expression;
+}
+
+/** `single User where email == email` */
+export interface SingleQuery extends Node {
+  type: 'single';
+  position: Position;
+  entity: Name;
+  where?: Condition;
+  orderBy?: OrderField[];
+}
+
+/** `create User(email, name)` or `create Task(owner := user) with record` */
+export interface CreateExpression extends Node {
+  type: 'create';
+  position: Position;
+  entity: Name;
+  /** The fields given in parentheses. */
+  arguments?: Argument[];
+  /** A value of the entity's model, given after `with`. */
+  data?: Expression;
+}
+
+/** `update user` or `update user with { name := name }` */
+export interface UpdateExpression extends Node {
+  type: 'update';
+  position: Position;
+  target: Expression;
+  changes?: ObjectValue;
+}
+
+/** `delete user`, which removes a stored entity. `delete user.name` is a `DeleteStatement`. */
+export interface DeleteEntityExpression extends Node {
+  type: 'deleteEntity';
+  position: Position;
+  target: Identifier | BuiltIn;
+}
+
+export type DataExpression = PageQuery | SingleQuery | CreateExpression | UpdateExpression | DeleteEntityExpression;
+
 export type Expression =
   | Identifier
   | QualifiedIdentifier
@@ -350,7 +449,8 @@ export type Expression =
   | InstanceOfExpression
   | CanPredicate
   | IsPredicate
-  | RolePredicate;
+  | RolePredicate
+  | DataExpression;
 
 // ----- Statements: docs/adr/0007-actions.md, docs/adr/0023-error-handling.md -----
 
@@ -737,6 +837,13 @@ export interface HideBlock extends Node {
   items: (Identifier | BuiltIn)[];
 }
 
+/** `affinity Main`: the data store that holds the entity (docs/adr/0050-data-stores.md). */
+export interface AffinityLine extends Node {
+  type: 'affinityLine';
+  position: Position;
+  store: Name;
+}
+
 export type EntityLine =
   | SubjectLine
   | IdentityLine
@@ -745,7 +852,8 @@ export type EntityLine =
   | MembershipLine
   | ModelsBlock
   | ExposeBlock
-  | HideBlock;
+  | HideBlock
+  | AffinityLine;
 
 /** An entity, whose lines are held in source order in `lines`. */
 export interface EntityDeclaration extends Node {
@@ -801,6 +909,19 @@ export interface SecretDeclaration extends Node {
   store: Name;
 }
 
+// ----- Data stores: docs/adr/0050-data-stores.md -----
+
+/** `dataStore Main from "./postgres.js"`, with an optional `parameters` block. */
+export interface DataStoreDeclaration extends Node {
+  type: 'dataStore';
+  position: Position;
+  exported?: true;
+  name: Identifier;
+  /** The file that implements it, without interpolations, or another store that has the same implementation. */
+  implementation: StringLiteral | Name;
+  parameters?: NamedValue[];
+}
+
 // ----- Programs -----
 
 export type Declaration =
@@ -817,7 +938,8 @@ export type Declaration =
   | ErrorDeclaration
   | ConstDeclaration
   | SecretsStoreDeclaration
-  | SecretDeclaration;
+  | SecretDeclaration
+  | DataStoreDeclaration;
 
 export interface Program extends Parent {
   type: 'program';
@@ -839,6 +961,8 @@ export type CantNode =
   | Block
   | Statement
   | Expression
+  | Condition
+  | OrderField
   | Argument
   | ObjectItem
   | Nothing

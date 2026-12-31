@@ -37,6 +37,9 @@ export type {
 export { resolveBodies } from './bodies.ts';
 export type { LocalBinding, Locals } from './bodies.ts';
 
+export { checkDataStores, implementedDataStore } from './dataStores.ts';
+export type { ImplementedDataStore, StoreParameter } from './dataStores.ts';
+
 export { checkEntities } from './entities.ts';
 export type { NavigationField } from './entities.ts';
 

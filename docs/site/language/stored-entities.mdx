@@ -1,0 +1,207 @@
+---
+title: "Stored entities"
+description: "Keep records in a database, and find, change and remove them."
+---
+
+A [model](/language/models-and-enums) describes a value that lasts as long as your program runs. An `entity` is a record that's kept in a data store, such as a database, so it's still there next time.
+
+```cant tasks.cant
+import IO
+import Errors
+
+dataStore Main from "./store.mjs"
+
+model TaskRecord
+    title: TEXT
+    done?: BOOLEAN := false
+
+entity Task
+    affinity Main
+    identity title
+    models
+        TaskRecord
+    expose
+        @all
+
+action Main(): VOID raises IO::StreamError, Errors::NotFound, Errors::Duplicate
+    body
+        create Task(title := "Write docs")
+        task := create Task(title := "Buy milk")
+        task.done := true
+        update task
+
+        page := pageOf Task where done == false orderBy title size 10
+        for open in page.items
+            IO::write("To do: ${open.title}\n")
+        IO::write("${page.total} left\n")
+
+trigger Main on Start
+```
+
+```text Output
+To do: Write docs
+1 left
+```
+
+- `dataStore` names a place that entities are kept. Cant doesn't come with one yet, so you [write your own](#write-a-data-store).
+- `affinity` says which store holds the entity.
+- `identity` lists the fields that no two entities can share. You can leave it out.
+- `models` names the model that gives the entity its fields, and `expose` lists the ones your program can read. `@all` is every field.
+
+## Find entities
+
+`pageOf` finds some of the entities that match. `size` is the most you want, and `offset` is how many to skip:
+
+```cant
+page := pageOf Task where done == false orderBy title desc offset 20 size 10
+```
+
+A page has `items`, and the `total` that match on every page. It also has the `offset` and `size` you asked for. Its type is `PAGE(Task)`.
+
+`single` finds one. If there isn't one, you get `NotFound`, which you [handle like any other error](/language/errors):
+
+```cant
+task := single Task where title == "Buy milk"
+if task instanceOf Errors::NotFound
+    return "No such task"
+return task.title
+```
+
+If more than one matches, your program panics, unless you add `orderBy` to get the first.
+
+In a `where` clause, the name on the left is always a field, and the right side is a value from your program. So `where title == title` compares the field with your own `title`. You can use these conditions, and combine them with `and`, `or`, `!` and parentheses:
+
+| Condition | Matches when |
+| --- | --- |
+| `title == value`, `title != value` | The field is, or isn't, the value |
+| `age < value`, and `<=`, `>`, `>=` | The field comes before or after the value |
+| `status in ["open", "late"]` | The field is one of the values |
+| `isEmpty due` | An optional field has no value |
+
+## Change and remove entities
+
+Assigning to a field changes only your copy. `update` stores what you've changed:
+
+```cant
+task.title := "Buy oat milk"
+update task
+```
+
+`delete task` removes the entity from the store. `delete task.notes` only clears a field, which you then store with `update`.
+
+When `create`, `update` or `delete` is on a line of its own, you must list every error it can give in `raises`, or write `ignore` before it. That way, you never lose data without knowing.
+
+## Relate entities
+
+A `relation` links two entities, and gives each of them a field:
+
+```cant
+relation User[tasks] 1 --- 0..* Task[owner]
+```
+
+Each task has one `owner`, and each user has a set of `tasks`. You give the owner when you create a task, as in `create Task(title := "Call Bo", owner := ada)`, and read either end as a field: `task.owner.name` or `ada.tasks`.
+
+You can change a relationship from either end, and both change together:
+
+```cant
+task.owner := bo
+Collections::add(set := bo.tasks, value := task)
+```
+
+A change that breaks the relation, such as deleting a user who still owns tasks, gives `CardinalityViolation` and isn't made. For now, a relation between stored entities can't have several at both ends.
+
+## Write a data store
+
+A store is a JavaScript function that returns an object with five methods. This one keeps everything in memory, so it's only useful for trying things out:
+
+```js store.mjs
+const compare = {
+  "=": (a, b) => a === b,
+  "!=": (a, b) => a !== b,
+  "<": (a, b) => a < b,
+  "<=": (a, b) => a <= b,
+  ">": (a, b) => a > b,
+  ">=": (a, b) => a >= b,
+};
+
+function matches(contents, condition) {
+  if (condition === undefined) return true;
+  const { op, of, field, value, values } = condition;
+  const held = contents[field];
+  if (op === "and") return of.every((inner) => matches(contents, inner));
+  if (op === "or") return of.some((inner) => matches(contents, inner));
+  if (op === "not") return !matches(contents, of);
+  if (op === "empty") return held === undefined;
+  // A field with no value never matches a comparison, even with !=.
+  if (held === undefined) return false;
+  if (op === "in") return values.includes(held);
+  return compare[op](held, value);
+}
+
+const order = (a, b, { field, direction }) => {
+  if (a[field] === b[field]) return 0;
+  // Entities with no value come last, whichever the direction.
+  if (a[field] === undefined) return 1;
+  if (b[field] === undefined) return -1;
+  return a[field] < b[field] === (direction === "asc") ? -1 : 1;
+};
+
+export const Main = (parameters, { entities }) => {
+  const tables = new Map(entities.map(({ name }) => [name, new Map()]));
+  let nextId = 1;
+  const taken = (entity, contents, exceptId) => {
+    const { identity } = entities.find(({ name }) => name === entity);
+    return (
+      identity.length > 0 &&
+      [...tables.get(entity)].some(([id, other]) => id !== exceptId && identity.every((field) => other[field] === contents[field]))
+    );
+  };
+
+  return {
+    getOne({ entity, id }) {
+      const contents = tables.get(entity).get(id);
+      return contents && { id, contents };
+    },
+    find({ entity, where, orderBy = [], offset = 0, size = Infinity }) {
+      const found = [...tables.get(entity)]
+        .map(([id, contents]) => ({ id, contents }))
+        .filter(({ contents }) => matches(contents, where))
+        .sort((a, b) => orderBy.map((by) => order(a.contents, b.contents, by)).find((result) => result !== 0) ?? 0);
+      return { entities: found.slice(offset, offset + size), total: found.length };
+    },
+    create(entity, contents) {
+      if (taken(entity, contents)) return "duplicate";
+      const id = String(nextId++);
+      tables.get(entity).set(id, contents);
+      return { id };
+    },
+    update({ entity, id }, { set, clear }) {
+      const table = tables.get(entity);
+      if (!table.has(id)) return "missing";
+      const contents = { ...table.get(id), ...set };
+      for (const field of clear) delete contents[field];
+      if (taken(entity, contents, id)) return "duplicate";
+      table.set(id, contents);
+      return "updated";
+    },
+    delete({ entity, id }) {
+      return tables.get(entity).delete(id) ? "deleted" : "missing";
+    },
+  };
+};
+```
+
+The function's name must match the name after `dataStore`. The function and each method can be `async`. If you add a `close` method, Cant calls it when your program ends, so that you can close a connection.
+
+A store must answer every condition exactly, or throw an error. It mustn't ignore a condition that it can't answer. This example compares values with `===`, so it can't compare dates or durations correctly.
+
+To give a store settings, add `parameters`. They're the function's first argument. A password can come from a [secret](/language/secrets):
+
+```cant
+dataStore Main from "./postgres.mjs"
+    parameters
+        host := "db.internal"
+        password := reveal DB_PASSWORD
+```
+
+Don't put a parameter's value in an error that the store throws, because Cant prints the message.

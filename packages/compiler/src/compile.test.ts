@@ -51,7 +51,7 @@ test('names modules from the root, keeps only the entry module\'s triggers, and 
       'trigger Unused on Start',
     ],
   });
-  assert.equal(program.format, 3);
+  assert.equal(program.format, 4);
   assert.equal(program.entry, 'main.cant');
   assert.deepEqual(program.actions['lib/greet.cant#Greet']?.implementation, { kind: 'native', module: 'lib/native/greet.js' });
   assert.deepEqual(program.actions['cant::IO#write']?.implementation, { kind: 'standard' });
@@ -344,29 +344,32 @@ test('describes entities: exposed fields, identity, navigation, groups and membe
   });
   assert.deepEqual(program.types['main.cant#User'], {
     kind: 'entity',
+    name: 'User',
     model: 'main.cant#UserRecord',
     exposed: { contactEmail: 'email' },
     identity: [{ field: 'email' }],
-    navigation: { memberships: { entity: 'main.cant#Membership', cardinality: '0..*', inverse: 'user', relation: 0 } },
+    navigation: { memberships: { entity: 'main.cant#Membership', cardinality: '0..*', inverse: 'user', relation: 0, held: false } },
     subject: true,
   });
   assert.deepEqual(program.types['main.cant#Organization'], {
     kind: 'entity',
+    name: 'Organization',
     model: 'main.cant#OrgRecord',
     exposed: {},
     identity: [{ field: 'slug' }],
-    navigation: { memberships: { entity: 'main.cant#Membership', cardinality: '0..*', inverse: 'organization', relation: 1 } },
+    navigation: { memberships: { entity: 'main.cant#Membership', cardinality: '0..*', inverse: 'organization', relation: 1, held: false } },
     subject: false,
     group: { kind: 'organization', roles: ['admin'] },
   });
   assert.deepEqual(program.types['main.cant#Membership'], {
     kind: 'entity',
+    name: 'Membership',
     model: 'main.cant#MembershipRecord',
     exposed: {},
     identity: [{ navigation: 'organization' }, { navigation: 'user' }],
     navigation: {
-      user: { entity: 'main.cant#User', cardinality: '1', inverse: 'memberships', relation: 0 },
-      organization: { entity: 'main.cant#Organization', cardinality: '1', inverse: 'memberships', relation: 1 },
+      user: { entity: 'main.cant#User', cardinality: '1', inverse: 'memberships', relation: 0, held: true },
+      organization: { entity: 'main.cant#Organization', cardinality: '1', inverse: 'memberships', relation: 1, held: true },
     },
     subject: false,
     membership: { member: 'user', group: 'organization', roles: 'roles' },
@@ -435,7 +438,7 @@ test("records cant::Errors' built-in errors, from its source, whether or not the
   const imports = compiled({
     '/app/main.cant': ['import cant::Errors into Errors', 'action A(): VOID raises Errors::DivisionByZero', '    body', '        return'],
   }).program;
-  assert.equal(builtIns(plain).length, 8);
+  assert.equal(builtIns(plain).length, 10);
   assert.ok(builtIns(plain).every(([, type]) => JSON.stringify(type) === JSON.stringify({ kind: 'error' })));
   assert.deepEqual(builtIns(imports), builtIns(plain));
 });

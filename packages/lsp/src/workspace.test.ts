@@ -167,3 +167,30 @@ test('knows secrets and their stores', () => {
   assert.deepEqual(workspace.symbols(MAIN).map(({ name }) => name), ['Vault', 'KEY', 'A']);
   assert.ok(workspace.completions(MAIN, { line: 4, character: 22 }).some(({ label }) => label === 'KEY'));
 });
+
+const STORED = [
+  'dataStore Main from "./store.js"',
+  'model UserRecord',
+  '    email: TEXT',
+  'entity User',
+  '    affinity Main',
+  '    models',
+  '        UserRecord',
+  '    expose',
+  '        @all',
+  'action All(email: TEXT): PAGE(User)',
+  '    body',
+  '        return pageOf User where email == email orderBy email size 5',
+];
+
+test('knows data stores, and the entities that queries name', () => {
+  const workspace = open(...STORED);
+  assert.deepEqual(workspace.diagnostics().get(MAIN), []);
+  assert.equal(hoverText(workspace.hover(MAIN, { line: 4, character: 14 })), '(data store) Main\n\n```cant\ndataStore Main from "./store.js"\n```');
+  assert.deepEqual(workspace.definition(MAIN, { line: 4, character: 14 })?.range.start, { line: 0, character: 10 });
+  assert.deepEqual(workspace.definition(MAIN, { line: 11, character: 24 })?.range.start, { line: 3, character: 7 });
+  // On the right of a comparison, a name is the action's; on the left, it is the entity's field.
+  assert.deepEqual(workspace.definition(MAIN, { line: 11, character: 43 })?.range.start, { line: 9, character: 11 });
+  assert.equal(workspace.definition(MAIN, { line: 11, character: 34 }), undefined);
+  assert.deepEqual(workspace.symbols(MAIN).map(({ name }) => name), ['Main', 'UserRecord', 'User', 'All']);
+});

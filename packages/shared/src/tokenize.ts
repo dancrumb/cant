@@ -77,6 +77,8 @@ export const KEYWORDS: ReadonlySet<string> = new Set([
   'relation',
   // 0049 (`secretsStore`, `secret` and `from` are contextual: they are only special in a declaration)
   'SECRET',
+  // 0051
+  'PAGE',
 ]);
 
 /** Operators spelled as words; they are matched as whole words only (0016, 0019, 0023, 0033, 0049). */
@@ -214,12 +216,13 @@ const BLOCK_HEADERS: Record<string, Set<string>> = {
   trigger: new Set(['arguments', 'auth', 'parameters', 'assertions']), // 0009, 0025, 0037
   entity: new Set(['subject', 'models', 'expose', 'hide']), // 0010, 0022
   error: new Set(['data']), // 0023
+  dataStore: new Set(['parameters']), // 0050
 };
 
 /** Lines inside a declaration's block that start with a contextual keyword followed by more. */
 const LINE_STARTS: Record<string, Set<string>> = {
   action: new Set(['native']), // 0036
-  entity: new Set(['identity', 'group', 'role', 'membership']), // 0010, 0032
+  entity: new Set(['identity', 'group', 'role', 'membership', 'affinity']), // 0010, 0032, 0050
   error: new Set(['data']), // 0023
 };
 
@@ -232,6 +235,45 @@ token.kind = 'keyword';
 }
 };
 
+/** The clauses of a query, and the other words that follow a value in an entity's expression (0051). */
+const QUERY_CLAUSES = ['where', 'orderBy', 'offset', 'size'];
+const AFTER_VALUE = [...QUERY_CLAUSES, 'asc', 'desc', 'with'];
+
+/** Whether a value can end with this token, so that a word straight after it isn't a name. */
+const endsValue = (token: RawToken | undefined): boolean =>
+  token !== undefined &&
+  (['identifier', 'number', 'string', 'builtin'].includes(token.kind) || [')', ']', '}', 'true', 'false'].includes(token.text));
+
+/**
+ * 0051: mark `pageOf`, `single`, `create` and `update` before a name, and the words of their
+ * clauses. No two values are ever side by side, so a word straight after a value is a keyword.
+ * Gives whether the line ends with a query whose clauses are on the lines below it.
+ */
+const markEntityOperations = (line: RawToken[]): boolean => {
+  let found = false;
+  for (const [index, token] of line.entries()) {
+    const previous = line[index - 1];
+    const next = line[index + 1];
+    if (
+      isWord(token, 'pageOf', 'single', 'create', 'update') &&
+      (next?.kind === 'identifier' || (token.text === 'update' && next?.kind === 'builtin')) &&
+      !endsValue(previous) &&
+      !['.', '::', 'raise', 'is'].includes(previous?.text ?? '')
+    ) {
+      markKeyword(token);
+      found = true;
+      const isQuery = token.text === 'pageOf' || token.text === 'single';
+      const last = line[index + 2]?.text === '::' ? index + 3 : index + 1;
+      if (isQuery && last === line.length - 1) {
+return true;
+}
+    } else if (found && isWord(token, ...AFTER_VALUE) && (endsValue(previous) || ['asc', 'desc'].includes(previous?.text ?? ''))) {
+      markKeyword(token);
+    }
+  }
+  return false;
+};
+
 /**
  * Mark the words that are keywords only in one place, such as `into` in an import or `auth` in
  * a trigger's block. Elsewhere they stay identifiers. Each line is looked at with the
@@ -241,6 +283,8 @@ const markContextualKeywords = (tokens: RawToken[]): void => {
   let declaration = '';
   // The column of the declaration's block: the indentation of its first indented line.
   let blockColumn: number | undefined;
+  // The column of a line that ends with a query whose clauses follow it (0051).
+  let queryColumn: number | undefined;
 
   const lines = new Map<number, RawToken[]>();
   for (const token of tokens) {
@@ -267,6 +311,11 @@ continue;
       }
       // 0049: `secretsStore Name from ...` and `secret Name from ...`, which can follow `export`.
       if (isWord(head, 'secretsStore', 'secret') && line[headIndex + 1]?.kind === 'identifier') {
+        markKeyword(head);
+        markKeyword(line.slice(headIndex + 2).find((token) => isWord(token, 'from')));
+      }
+      // 0050: `dataStore Name from ...`, which can follow `export`.
+      if (isWord(head, 'dataStore') && line[headIndex + 1]?.kind === 'identifier') {
         markKeyword(head);
         markKeyword(line.slice(headIndex + 2).find((token) => isWord(token, 'from')));
       }
@@ -331,6 +380,24 @@ markKeyword(line[4]);
     } else if (declaration === 'entity' && line.length === 3 && isWord(line[1], 'as')) {
       // 0022: `field as name` in an entity's `expose` block.
       markKeyword(line[1]);
+    }
+
+    // 0051: the keywords that store and find entities, which are only in an action's body.
+    if (declaration === 'action' && first.column !== 1) {
+      if (queryColumn !== undefined && first.column > queryColumn) {
+        if (isWord(first, ...QUERY_CLAUSES)) {
+markKeyword(first);
+}
+        for (const [index, token] of line.entries()) {
+          if (isWord(token, 'asc', 'desc') && line[index - 1]?.kind === 'identifier') {
+markKeyword(token);
+}
+        }
+      } else {
+        queryColumn = markEntityOperations(line) ? first.column : undefined;
+      }
+    } else {
+      queryColumn = undefined;
     }
 
     for (const [index, token] of line.entries()) {

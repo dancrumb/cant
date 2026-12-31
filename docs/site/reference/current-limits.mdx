@@ -7,14 +7,14 @@ The compiler is ahead of the interpreter. `cant check` accepts everything on thi
 
 | You can't run | Do this for now |
 | --- | --- |
-| `raise` and `pass` | Return an [optional value](/language/optionals#return-an-optional-value). Handling errors from the standard library works. |
+| `raise` | Return an [optional value](/language/optionals#return-an-optional-value). Handling errors from the standard library, and passing them on, works. |
 | `assert` | Use `if`, and return early |
 | Reading by index: `xs[0]`, `map["name"]` | Use `for` on an array, and `map.name` on a map |
-| Changing a collection or a field: `xs[0] := 1`, `delete map.name` | Make a new collection with `Collections::concat` |
-| `Collections::add` and `Collections::remove` | These don't panic. They leave the set unchanged. Use `concat` or `difference`. |
+| Changing an array, a map or an object: `xs[0] := 1`, `delete map.name` | Make a new collection with `Collections::concat`. You can change a set with `Collections::add` and `remove`, and a [stored entity](/language/stored-entities)'s fields. |
 | Using an optional parameter that has no default and was left out | Give it a default, as in `title?: TEXT := ""` |
 | Naming a map, as in `stock := { apples := 3 }`, then passing it as a map | Write the braces in the call itself |
-| An array, map or set in a model's field | Pass the collection as a parameter of its own |
+| An array, map or set in a model's field | Pass the collection as a parameter of its own. When you create an [entity](/language/stored-entities), give the field in the parentheses, not after `with`. |
+| A `FILE` in a stored entity | Store its address as `TEXT` |
 | Triggers other than `Start` | A program with one doesn't start |
 | `TestCase` triggers | These don't panic. There's no command to run tests yet, so nothing happens. |
 | Actions written in TypeScript, with `native` | None yet |
@@ -31,4 +31,4 @@ Newer versions run more of the language, so check for an update with `npm instal
 
 ## Going deeper
 
-Cant's design decisions are written up in the [repository](https://github.com/dancrumb/cant/tree/main/docs/adr), including parts that these docs leave out, such as entities and permissions. They're written for people working on Cant, so they go into much more detail.
+Cant's design decisions are written up in the [repository](https://github.com/dancrumb/cant/tree/main/docs/adr), including parts that these docs leave out, such as permissions. They're written for people working on Cant, so they go into much more detail.

@@ -35,5 +35,8 @@
     "test": "node --test \"dist/**/*.test.js\"",
     "lint": "eslint .",
     "lint:fix": "eslint . --fix"
+  },
+  "devDependencies": {
+    "@dancrumb/cant-native": "workspace:^"
   }
 }

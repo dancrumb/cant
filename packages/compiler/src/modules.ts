@@ -16,7 +16,7 @@ import type { Type } from './types.ts';
 import { EMBEDDED_STANDARD_LIBRARY, isStandardFile, isStandardPath, standardPath, type StandardLibrary } from './stdlib.ts';
 
 /** What a declared name is (docs/adr/0006-imports.md lists the constructs a module can export). */
-export type SymbolKind = 'type' | 'action' | 'const' | 'secret' | 'secretsStore';
+export type SymbolKind = 'type' | 'action' | 'const' | 'secret' | 'secretsStore' | 'dataStore';
 
 /**
  * The kinds of type a name can be: a declaration's, or one of the internal types that only
@@ -109,7 +109,11 @@ export const symbolOf = (
   module: string,
   declaration: NamedDeclaration,
 ): ModuleSymbol =>
-  declaration.type === 'action' || declaration.type === 'const' || declaration.type === 'secret' || declaration.type === 'secretsStore'
+  declaration.type === 'action' ||
+  declaration.type === 'const' ||
+  declaration.type === 'secret' ||
+  declaration.type === 'secretsStore' ||
+  declaration.type === 'dataStore'
     ? { kind: declaration.type, name: declaration.name.value, module, declaration }
     : { kind: 'type', typeKind: TYPE_KIND[declaration.type], name: declaration.name.value, module, declaration };
 
@@ -119,8 +123,11 @@ const sameSymbol = (a: ModuleSymbol, b: ModuleSymbol): boolean => a.module === b
 /** Whether a symbol is a value, whose name nothing else in its namespace can have. */
 const isValue = (kind: SymbolKind): boolean => kind === 'const' || kind === 'secret';
 
+/** Whether a symbol is a store. The stores in a namespace share one set of names (docs/adr/0050-data-stores.md). */
+const isStore = (kind: SymbolKind): boolean => kind === 'secretsStore' || kind === 'dataStore';
+
 /** Whether two symbols can't share a name in one namespace: constants and secrets clash with everything (docs/adr/0034-top-level-constants.md, 0049). */
-const clashes = (a: SymbolKind, b: SymbolKind): boolean => a === b || isValue(a) || isValue(b);
+const clashes = (a: SymbolKind, b: SymbolKind): boolean => a === b || isValue(a) || isValue(b) || (isStore(a) && isStore(b));
 
 /**
  * Load a program: the entry module, and every module it imports, directly or not. Each module is

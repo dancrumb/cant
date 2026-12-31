@@ -39,6 +39,105 @@ export interface SecretsStore {
 }
 
 /**
+ * What a data store is given besides its parameters when it is initialized
+ * (docs/adr/0050-data-stores.md#the-implementation).
+ */
+export interface DataStoreContext extends NativeContext {
+  /** Each entity that has an affinity with the store. */
+  entities: EntityShape[];
+}
+
+/**
+ * A `dataStore`'s implementation (docs/adr/0050-data-stores.md): it takes the store's parameters,
+ * by name, and gives the store. It throws if it can't, and must not put a parameter's value in the
+ * error, whose message is reported.
+ */
+export type DataStoreImplementation = (parameters: Record<string, unknown>, context: DataStoreContext) => DataStore | Promise<DataStore>;
+
+/** An entity, as a data store holds it. */
+export interface EntityShape {
+  name: string;
+  /** The fields that identify an entity, if it has any. */
+  identity: string[];
+  fields: { name: string; optional: boolean; type: FieldType }[];
+}
+
+/** An enum has the type of its values. A `reference` is a link to another entity, and a `structure` is a collection, a model or an UNKNOWN. */
+export type FieldType = 'text' | 'number' | 'boolean' | 'dateTime' | 'duration' | 'file' | 'reference' | 'structure';
+
+/** An entity's fields, by their names in its model. An optional field with no value has no property. */
+export type Contents = Record<string, unknown>;
+
+/** An entity, by whichever of its facets the interpreter has: at least one of `id` and `contents`. If there is an `id`, it picks out the entity. */
+export interface EntityFacets {
+  /** The entity's type, by name, such as `"User"`. */
+  entity: string;
+  /** The identifier facet, `@id`. */
+  id?: string;
+  /** The contents facet. Without an `id`, it has every one of the entity's `identity` fields. */
+  contents?: Contents;
+}
+
+export interface StoredEntity {
+  id: string;
+  contents: Contents;
+}
+
+/** An entity that `find` found. Its contents are loaded with `getOne` when they are needed, if they are left out. */
+export interface FoundEntity {
+  id: string;
+  contents?: Contents;
+}
+
+/** The fields to give a value, and the optional fields to empty. Any other field keeps its stored value. */
+export interface Changes {
+  set: Contents;
+  clear: string[];
+}
+
+/** A value that a field can be compared with. A reference is compared by its `id`. */
+export type FieldValue = string | number | boolean | Date | CantDuration;
+
+/** Which entities to find (docs/adr/0050-data-stores.md#finding-entities). A comparison with a field that has no value is false, even with `!=`. */
+export type Condition =
+  | { op: 'and' | 'or'; of: Condition[] }
+  | { op: 'not'; of: Condition }
+  | { op: '=' | '!=' | '<' | '<=' | '>' | '>='; field: string; value: FieldValue }
+  | { op: 'in'; field: string; values: FieldValue[] }
+  | { op: 'empty'; field: string };
+
+export interface Query {
+  entity: string;
+  /** Every entity of the type matches when this is left out. */
+  where?: Condition;
+  /** Entities with no value for a field come last, whichever the direction. */
+  orderBy?: { field: string; direction: 'asc' | 'desc' }[];
+  /** How many matching entities to skip. */
+  offset?: number;
+  /** The most entities to give. Every one is given when this is left out. */
+  size?: number;
+  /** Whether to count every match. */
+  total?: boolean;
+}
+
+type Awaitable<T> = T | Promise<T>;
+
+/**
+ * Somewhere that entities are stored (docs/adr/0050-data-stores.md). Each `create`, `update` and
+ * `delete` happens completely or not at all. Anything that goes wrong, apart from the results
+ * here, is thrown.
+ */
+export interface DataStore {
+  getOne(target: EntityFacets, context: NativeContext): Awaitable<StoredEntity | undefined>;
+  find(query: Query, context: NativeContext): Awaitable<{ entities: FoundEntity[]; total?: number }>;
+  create(entity: string, contents: Contents, context: NativeContext): Awaitable<{ id: string } | 'duplicate'>;
+  update(target: EntityFacets, changes: Changes, context: NativeContext): Awaitable<'updated' | 'missing' | 'duplicate'>;
+  delete(target: EntityFacets, context: NativeContext): Awaitable<'deleted' | 'missing'>;
+  /** Called when the program ends, and awaited. */
+  close?(): Awaitable<void>;
+}
+
+/**
  * One of a native action's errors (docs/adr/0036-native-modules.md#errors), named as its `raises`
  * clause names it, with the error's `data`, if it has any.
  */

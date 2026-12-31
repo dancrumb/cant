@@ -3,6 +3,8 @@ import type {
   Argument,
   BuiltIn,
   CallExpression,
+  Condition,
+  DataExpression,
   Expression,
   Field,
   Identifier,
@@ -37,14 +39,15 @@ const BUILT_INS = new Set([
 const ANYWHERE = ['subject', 'now', 'stdin', 'stdout', 'stderr'];
 
 /** Where an expression is, which decides the built-in values it can use. */
-type Context = 'action' | 'field' | 'constant' | 'trigger' | 'source parameters' | 'assertions';
+type Context = 'action' | 'field' | 'constant' | 'trigger' | 'source parameters' | 'store parameters' | 'assertions';
 
 const ALLOWED_BUILT_INS: Record<Context, ReadonlySet<string>> = {
   action: new Set(ANYWHERE),
   field: new Set(ANYWHERE),
-  // A constant, and a source's parameters, must be constant expressions, which built-ins never are.
+  // A constant, and a source's or a data store's parameters, must be constant expressions, which built-ins never are.
   constant: new Set(),
   'source parameters': new Set(),
+  'store parameters': new Set(),
   trigger: new Set([...ANYWHERE, 'result', 'request', 'message']),
   assertions: new Set([...ANYWHERE, 'result', 'error', 'request', 'message']),
 };
@@ -115,6 +118,8 @@ class BodyResolver {
   private namespace = MAIN_NAMESPACE;
   private context: Context = 'action';
   private loops = 0;
+  /** Whether this is an action's body, the only place that can store and find entities (docs/adr/0051-storing-and-finding-entities.md). */
+  private inBody = false;
 
   private readonly module: Module;
   private readonly references: References;
@@ -149,6 +154,12 @@ class BodyResolver {
 this.fields(declaration.data);
 }
           break;
+        case 'dataStore':
+          this.context = 'store parameters';
+          for (const parameter of declaration.parameters ?? []) {
+            this.expression(parameter.value, new Scope());
+          }
+          break;
         case 'trigger':
           this.trigger(declaration);
           break;
@@ -173,7 +184,9 @@ this.fields(declaration.data);
 this.expression(parameter.defaultValue, parameters);
 }
     }
+    this.inBody = true;
     this.block(declaration.children, new Scope(parameters));
+    this.inBody = false;
   }
 
   /** A model's or an error's fields, whose defaults can use the object's other fields (docs/adr/0027-object-shapes.md). */
@@ -444,10 +457,81 @@ this.expression(expression.group, scope);
           }
         }
         break;
+      case 'pageOf':
+      case 'single':
+      case 'create':
+      case 'update':
+      case 'deleteEntity':
+        this.dataExpression(expression, scope);
+        break;
       case 'number':
       case 'boolean':
       case 'dateTime':
       case 'duration':
+        break;
+    }
+  }
+
+  /**
+   * An operation on stored entities (docs/adr/0051-storing-and-finding-entities.md). The names of
+   * the entity's fields are checked by the type checker, which knows the entity's model.
+   */
+  private dataExpression(expression: DataExpression, scope: Scope): void {
+    // Where only constant expressions are allowed, this is reported as one that isn't constant.
+    if (!this.inBody && this.context !== 'constant' && this.context !== 'source parameters' && this.context !== 'store parameters') {
+      const keyword = expression.type === 'deleteEntity' ? 'delete' : expression.type;
+      this.report(
+        error('misplaced-operation', `\`${keyword}\` can only be used in an action's body. Put it in an action, and call that here.`, expression.position),
+      );
+    }
+    switch (expression.type) {
+      case 'pageOf':
+      case 'single':
+        if (expression.where !== undefined) {
+          this.condition(expression.where, scope);
+        }
+        if (expression.type === 'pageOf') {
+          if (expression.offset !== undefined) {
+            this.expression(expression.offset, scope);
+          }
+          this.expression(expression.size, scope);
+        }
+        break;
+      case 'create':
+        for (const argument of expression.arguments ?? []) {
+          this.expression(argument.value, scope);
+        }
+        if (expression.data !== undefined) {
+          this.expression(expression.data, scope);
+        }
+        break;
+      case 'update':
+        this.expression(expression.target, scope);
+        if (expression.changes !== undefined) {
+          this.expression(expression.changes, scope);
+        }
+        break;
+      case 'deleteEntity':
+        this.expression(expression.target, scope);
+        break;
+    }
+  }
+
+  /** The values in a `where` clause, which are ordinary expressions. What is on their left is a field. */
+  private condition(condition: Condition, scope: Scope): void {
+    switch (condition.type) {
+      case 'fieldComparison':
+        this.expression(condition.value, scope);
+        break;
+      case 'negatedCondition':
+        this.condition(condition.condition, scope);
+        break;
+      case 'conditionGroup':
+        for (const inner of condition.conditions) {
+          this.condition(inner, scope);
+        }
+        break;
+      case 'fieldEmpty':
         break;
     }
   }
@@ -522,6 +606,8 @@ this.expression(expression.group, scope);
       );
     } else if (other.kind === 'secretsStore') {
       this.report(error('type-as-value', `${describeName(name)} is a secrets store, not a value. Declare a \`secret\` that comes from it.`, name.position));
+    } else if (other.kind === 'dataStore') {
+      this.report(error('type-as-value', `${describeName(name)} is a data store, not a value. Give an entity an \`affinity\` with it.`, name.position));
     } else if (other.typeKind === 'enum') {
       this.report(
         error('type-as-value', `${describeName(name)} is an enum. Name one of its members, as in ${describeName(name)}.Member.`, name.position),
@@ -679,7 +765,7 @@ this.expression(argument.value, scope);
     }
     if (!ALLOWED_BUILT_INS[this.context].has(name)) {
       const here =
-        this.context === 'constant' || this.context === 'source parameters'
+        this.context === 'constant' || this.context === 'source parameters' || this.context === 'store parameters'
           ? 'here, since this must be a constant expression'
           : 'here';
       this.report(

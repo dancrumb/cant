@@ -1,11 +1,11 @@
 import type { Readable, Writable } from 'node:stream';
-import { CantDuration, CantError } from '@dancrumb/cant-native';
+import { CantDuration, CantError, type Condition, type Query } from '@dancrumb/cant-native';
 import {
   arithmetic,
   COMPILED_FORMAT,
   toText,
-  type BaseValue,
   type CompiledAction,
+  type CompiledCondition,
   type CompiledExpression,
   type CompiledProgram,
   type CompiledStatement,
@@ -15,16 +15,36 @@ import {
   type SourcePosition,
   type Value,
 } from '@dancrumb/cant-shared';
+import { closeDataStores, openDataStores, type OpenStore } from './dataStores.ts';
+import { Entities, fieldValue } from './entities.ts';
 import { Random } from './random.ts';
+import {
+  baseOf,
+  builtInError,
+  Deferral,
+  EntityValue,
+  equal,
+  FailedConversion,
+  moduleOf,
+  nameOf,
+  NOTHING,
+  operandOf,
+  Panic,
+  UnavailableDefault,
+  type RuntimeValue,
+} from './runtime.ts';
 import { readSecrets } from './secrets.ts';
 import { STANDARD_ACTIONS } from './stdlib/index.ts';
+
+export { Panic } from './runtime.ts';
 
 /**
  * The interpreter (docs/adr/0039-compiled-programs.md): it runs a compiled program by walking its
  * code. For now it runs a program's `Start` triggers (docs/adr/0025-trigger-sources.md), and
  * covers enough of the language for them to call actions, with arguments, defaults, locals,
  * strings with interpolations, top-level constants, collections, objects and their fields, `if`,
- * `for`, `while`, `break`, `continue`, `instanceOf`, secrets, the operators and the standard library. Anything else panics, saying the interpreter can't run it yet.
+ * `for`, `while`, `break`, `continue`, `instanceOf`, secrets, stored entities and their fields, the operators
+ * and the standard library. Anything else panics, saying the interpreter can't run it yet.
  */
 
 /** The process's standard streams, which `@stdin`, `@stdout` and `@stderr` stand for (docs/adr/0040-standard-streams.md). */
@@ -49,71 +69,17 @@ export interface RunOptions {
 }
 
 /**
- * A panic (docs/adr/0023-error-handling.md): something the program can't handle, which stops it,
- * at `position` when the interpreter knows where.
- */
-export class Panic extends Error {
-  readonly position: SourcePosition | undefined;
-
-  constructor(message: string, position?: SourcePosition) {
-    super(message);
-    this.name = 'Panic';
-    this.position = position;
-  }
-}
-
-/**
- * An unchecked result that held an error when it was used, which ends the action, and gives the
- * error to its caller (docs/adr/0023-error-handling.md). It never leaves `call`.
- */
-class Deferral extends Error {
-  readonly result: RuntimeValue;
-
-  constructor(result: RuntimeValue) {
-    super('An error was deferred outside an action.');
-    this.name = 'Deferral';
-    this.result = result;
-  }
-}
-
-type StreamName = keyof Streams;
-
-/** A value while the program runs: a Cant value, a standard stream, or what a call gives. */
-type RuntimeValue =
-  | Value
-  | { kind: 'stream'; name: StreamName }
-  /** An array (docs/adr/0021-collections.md#arrays): its elements, in order, with `undefined` for an empty slot. */
-  | { kind: 'array'; elements: (RuntimeValue | undefined)[] }
-  /** A set (docs/adr/0021-collections.md#sets): its elements, in their stable order. */
-  | { kind: 'set'; elements: RuntimeValue[] }
-  /** A map (docs/adr/0021-collections.md#maps): its members, by name, in their stable order. */
-  | { kind: 'map'; members: [name: string, value: RuntimeValue][] }
-  /** A `SECRET`, whose value only `reveal` gives (docs/adr/0049-secrets.md). */
-  | { kind: 'secret'; value: Value }
-  /** `NOTHING`, or a parameter or result with no value. */
-  | { kind: 'nothing' }
-  /** A result that holds an error, rather than a value (docs/adr/0023-error-handling.md). */
-  | { kind: 'raised'; error: string; data?: RuntimeValue };
-
-const NOTHING: RuntimeValue = { kind: 'nothing' };
-
-/**
  * How a statement ends the statements around it, rather than letting the next one run: a `return`
  * ends the action, with its value, and `break` and `continue` act on the innermost loop
  * (docs/adr/0007-actions.md).
  */
 type Exit = { kind: 'return'; value: RuntimeValue } | { kind: 'break' } | { kind: 'continue' };
 
-/** The name of an error, from its symbol ID, such as `StreamError` from `cant::IO#StreamError`. */
-const nameOf = (symbol: string): string => symbol.slice(symbol.indexOf('#') + 1);
-
-/** The module a symbol is declared in, from its ID. */
-const moduleOf = (symbol: string): string => symbol.slice(0, symbol.indexOf('#'));
-
 /**
  * Run a compiled program: start its `Start` triggers, one after another, in the order they are
  * written, and wait for their actions to finish. A program with a trigger source the interpreter
- * can't run yet, or a secret that can't be read, doesn't start. A `TestCase` only runs when a program's tests are run.
+ * can't run yet, a secret that can't be read, or a data store
+ * that can't be initialized, doesn't start. A `TestCase` only runs when a program's tests are run.
  *
  * It gives the program's exit code, from 0 to 255: the first that isn't 0 among those its triggers'
  * actions return, or 0 (docs/adr/0048-exit-codes.md).
@@ -139,13 +105,21 @@ export async function run(program: CompiledProgram, options: RunOptions): Promis
     new Random(options.seed),
   );
   await interpreter.readSecrets(options.root);
+  const stores = await interpreter.openDataStores(options.root);
   let exitCode = 0;
-  for (const trigger of triggers) {
-    const code = exitCodeOf(await interpreter.trigger(trigger), trigger);
-    if (exitCode === 0) {
-      exitCode = code;
+  try {
+    for (const trigger of triggers) {
+      const code = exitCodeOf(await interpreter.trigger(trigger), trigger);
+      if (exitCode === 0) {
+        exitCode = code;
+      }
     }
+  } catch (caught) {
+    // What stopped the program is what to report, even if a store can't be closed either.
+    await closeDataStores(stores).catch(() => undefined);
+    throw caught;
   }
+  await closeDataStores(stores);
   return exitCode;
 }
 
@@ -172,11 +146,53 @@ class Interpreter {
   private readonly signal = new AbortController().signal;
   /** The value of each secret, once they have been read. */
   private secrets: ReadonlyMap<string, Value> = new Map();
+  /** The operations on stored entities, once the data stores that hold them are open. */
+  private entities: Entities;
 
   constructor(program: CompiledProgram, streams: Streams, random: Random) {
     this.program = program;
     this.streams = streams;
     this.random = random;
+    this.entities = this.entitiesIn(new Map());
+  }
+
+  private entitiesIn(stores: ReadonlyMap<string, OpenStore>): Entities {
+    return new Entities({
+      program: this.program,
+      stores,
+      toNative: (value, position) => this.toNative(value, position),
+      infer: (value, position) => this.fromNative(value, position),
+      defaultOf: async (field, fields) => (field.default === undefined ? NOTHING : this.evaluate(field.default, [], fields)),
+    });
+  }
+
+  /**
+   * Initialize the program's data stores, once its secrets have been read (docs/adr/0050-data-stores.md),
+   * and give them. If any can't be, the program doesn't start, and every problem is reported at once.
+   */
+  async openDataStores(root: string): Promise<OpenStore[]> {
+    const { stores, problems } = await openDataStores(this.program, {
+      root,
+      context: { signal: this.signal },
+      parameters: async (store) => {
+        const parameters: [string, unknown][] = [];
+        for (const [name, value] of Object.entries(store.parameters)) {
+          parameters.push([name, this.toNative(await this.evaluate(value, []), value.position)]);
+        }
+        return Object.fromEntries(parameters);
+      },
+    });
+    const opened = [...stores.values()];
+    if (problems.length > 0) {
+      await closeDataStores(opened).catch(() => undefined);
+      const lines = problems.map(({ store, message }) => {
+        const { module, start } = store.position;
+        return `  ${store.name} (${module}:${String(start.line)}:${String(start.column)}): ${message}`;
+      });
+      throw new Panic(`The program can't start, because ${problems.length === 1 ? 'a data store' : `${String(problems.length)} data stores`} can't be initialized:\n${lines.join('\n')}`);
+    }
+    this.entities = this.entitiesIn(stores);
+    return opened;
   }
 
   /**
@@ -207,13 +223,25 @@ class Interpreter {
     const args: (RuntimeValue | undefined)[] = [];
     for (const parameter of action.parameters) {
       const argument = trigger.arguments[parameter.name];
-      args.push(argument === undefined ? undefined : await this.evaluate(argument, []));
+      args.push(argument === undefined ? undefined : await this.argument(argument));
     }
     const result = await this.call(trigger.action, args, trigger.position);
     if (result.kind === 'raised') {
       throw new Panic(`${nameOf(trigger.action)} gave ${nameOf(result.error)}, which nothing handled.`, trigger.position);
     }
     return result;
+  }
+
+  /** A trigger's argument, which has no action to leave an error to. */
+  private async argument(argument: CompiledExpression): Promise<RuntimeValue> {
+    try {
+      return await this.evaluate(argument, []);
+    } catch (caught) {
+      if (caught instanceof Deferral && caught.result.kind === 'raised') {
+        throw new Panic(`This argument gave ${nameOf(caught.result.error)}, which nothing handled.`, argument.position);
+      }
+      throw caught;
+    }
   }
 
   private action(symbol: string, position: SourcePosition): CompiledAction {
@@ -321,6 +349,29 @@ class Interpreter {
           kind: 'return',
           value: statement.value === undefined || statement.value.type === 'nothing' ? NOTHING : await this.evaluate(statement.value, frame),
         };
+      case 'pass': {
+        const value = await this.evaluate(statement.value, frame);
+        if (value.kind === 'raised') {
+          throw new Deferral(value);
+        }
+        return { kind: 'return', value };
+      }
+      case 'assign':
+      case 'delete': {
+        const { target } = statement;
+        const object = await this.evaluate(target.object, frame);
+        if (object.kind !== 'entity' || target.type !== 'member') {
+          throw new Panic(`The interpreter can only run ${statement.type} statements on an entity's fields so far.`, statement.position);
+        }
+        const result =
+          statement.type === 'assign'
+            ? await this.entities.assign(object, target.name, await this.evaluate(statement.value, frame), statement.position)
+            : await this.entities.clear(object, target.name, statement.position);
+        if (result.kind === 'raised' && !statement.ignored) {
+          throw new Deferral(result);
+        }
+        return undefined;
+      }
       case 'break':
       case 'continue':
         return { kind: statement.type };
@@ -411,17 +462,53 @@ class Interpreter {
           if (!expression.ignored) {
             throw new Deferral(value);
           }
-          throw new Panic(`This held ${nameOf(value.error)}, so it has no value to use.`, expression.position);
+          const message = `This held ${nameOf(value.error)}, so it has no value to use.`;
+          throw expression.unavailable === true ? new UnavailableDefault(message, expression.position) : new Panic(message, expression.position);
         }
         return value;
       }
+      case 'toEnum':
+        return this.toEnum(await this.evaluate(expression.value, frame, fields), expression.enum, expression.position);
       case 'call': {
+        if (expression.action === 'cant::Collections#add' || expression.action === 'cant::Collections#remove') {
+          return this.addOrRemove(expression, frame, fields);
+        }
         const args: (RuntimeValue | undefined)[] = [];
         for (const argument of expression.arguments) {
-          args.push(argument.type === 'omitted' ? undefined : await this.evaluate(argument, frame, fields));
+          if (argument.type === 'omitted') {
+            args.push(undefined);
+            continue;
+          }
+          try {
+            args.push(await this.evaluate(argument, frame, fields));
+          } catch (caught) {
+            // Converting an argument to an enum is part of the call's result (docs/adr/0013-enums.md).
+            if (argument.type === 'toEnum' && caught instanceof FailedConversion) {
+              return caught.result;
+            }
+            throw caught;
+          }
         }
         return this.call(expression.action, args, expression.position);
       }
+      case 'pageOf': {
+        const query = await this.query(expression, frame, fields);
+        const offset = expression.offset === undefined ? 0 : await this.number(expression.offset, frame, fields);
+        return this.entities.pageOf(expression.entity, query, { offset, size: await this.number(expression.size, frame, fields) }, expression.position);
+      }
+      case 'single':
+        return this.entities.single(expression.entity, await this.query(expression, frame, fields), expression.position);
+      case 'create': {
+        const given = await this.members(expression.fields, frame, fields);
+        const data = expression.data === undefined ? undefined : await this.evaluate(expression.data, frame, fields);
+        return this.entities.create(expression.entity, given, data, expression.position);
+      }
+      case 'update': {
+        const target = this.entity(await this.evaluate(expression.target, frame, fields), expression.position);
+        return this.entities.update(target, await this.members(expression.changes, frame, fields), expression.position);
+      }
+      case 'deleteEntity':
+        return this.entities.delete(this.entity(await this.evaluate(expression.target, frame, fields), expression.position), expression.position);
       case 'copyToMap': {
         // A copy, so a change made through the map never reaches the object (docs/adr/0027-object-shapes.md).
         const value = await this.evaluate(expression.value, frame, fields);
@@ -442,13 +529,8 @@ class Interpreter {
         }
         return { kind: expression.type, elements };
       }
-      case 'map': {
-        const members: [string, RuntimeValue][] = [];
-        for (const [name, member] of expression.members) {
-          members.push([name, await this.evaluate(member, frame, fields)]);
-        }
-        return { kind: 'map', members };
-      }
+      case 'map':
+        return { kind: 'map', members: await this.members(expression.members, frame, fields) };
       case 'field': {
         const value = fields?.get(expression.name);
         if (value === undefined) {
@@ -468,6 +550,18 @@ class Interpreter {
       case 'member':
         return this.member(await this.evaluate(expression.object, frame, fields), expression.name, expression.position);
       case 'unary':
+        if (expression.operator === 'ignore') {
+          // The result keeps its error, which panics if the program uses it (docs/adr/0023-error-handling.md).
+          try {
+            return await this.evaluate(expression.argument, frame, fields);
+          } catch (caught) {
+            // Its operand holds the error, as it would if it were a call's.
+            if (caught instanceof FailedConversion) {
+              return caught.result;
+            }
+            throw caught;
+          }
+        }
         return this.unary(expression.operator, await this.evaluate(expression.argument, frame, fields), expression.position);
       case 'instanceOf':
         return { kind: 'boolean', value: this.isInstance(await this.evaluate(expression.value, frame, fields), expression.target, expression.position) };
@@ -481,6 +575,136 @@ class Interpreter {
       default:
         throw new Panic(`The interpreter can't evaluate ${expression.type} expressions yet.`, expression.position);
     }
+  }
+
+  /** Named expressions' values, in order. */
+  private async members(
+    expressions: [string, CompiledExpression][],
+    frame: (RuntimeValue | undefined)[],
+    fields?: ReadonlyMap<string, RuntimeValue>,
+  ): Promise<[string, RuntimeValue][]> {
+    const members: [string, RuntimeValue][] = [];
+    for (const [name, member] of expressions) {
+      members.push([name, await this.evaluate(member, frame, fields)]);
+    }
+    return members;
+  }
+
+  /** A base value as an enum's value, which raises InvalidEnumValue if it isn't one (docs/adr/0013-enums.md). */
+  private toEnum(value: RuntimeValue, type: CompiledTypeRef, position: SourcePosition): RuntimeValue {
+    if (value.kind === 'nothing') {
+      return value;
+    }
+    const base = operandOf(value);
+    const declared = type.kind === 'named' ? this.program.types[type.symbol] : undefined;
+    const members = type.kind === 'enum' ? type.values : declared?.kind === 'enum' ? declared.members.map(([, member]) => member) : undefined;
+    if (base === undefined || members === undefined) {
+      throw new Panic(`A ${value.kind} can't be converted to an enum.`, position);
+    }
+    if (!members.some((member) => equal(member, base))) {
+      throw new FailedConversion(builtInError('InvalidEnumValue'));
+    }
+    return type.kind === 'named' ? { kind: 'enum', enum: type.symbol, value: base } : base;
+  }
+
+  private async number(expression: CompiledExpression, frame: (RuntimeValue | undefined)[], fields?: ReadonlyMap<string, RuntimeValue>): Promise<number> {
+    const value = operandOf(await this.evaluate(expression, frame, fields));
+    if (value?.kind !== 'number') {
+      throw new Panic('This needs a NUMBER.', expression.position);
+    }
+    return value.value;
+  }
+
+  private entity(value: RuntimeValue, position: SourcePosition): EntityValue {
+    if (value.kind !== 'entity') {
+      throw new Panic(`This needs an entity, not a ${value.kind}.`, position);
+    }
+    return value;
+  }
+
+  /** What a query asks its data store, with the values it compares fields with worked out once (docs/adr/0051-storing-and-finding-entities.md#conditions). */
+  private async query(
+    { where, orderBy }: Extract<CompiledExpression, { type: 'pageOf' | 'single' }>,
+    frame: (RuntimeValue | undefined)[],
+    fields?: ReadonlyMap<string, RuntimeValue>,
+  ): Promise<Pick<Query, 'where' | 'orderBy'>> {
+    return {
+      ...(where !== undefined && { where: await this.condition(where, frame, fields) }),
+      ...(orderBy.length > 0 && { orderBy }),
+    };
+  }
+
+  private async condition(condition: CompiledCondition, frame: (RuntimeValue | undefined)[], fields?: ReadonlyMap<string, RuntimeValue>): Promise<Condition> {
+    switch (condition.op) {
+      case 'and':
+      case 'or': {
+        const of: Condition[] = [];
+        for (const inner of condition.of) {
+          of.push(await this.condition(inner, frame, fields));
+        }
+        return { op: condition.op, of };
+      }
+      case 'not':
+        return { op: 'not', of: await this.condition(condition.of, frame, fields) };
+      case 'empty':
+        return { op: 'empty', field: condition.field };
+      case 'in': {
+        const { position } = condition.values;
+        const values = await this.evaluate(condition.values, frame, fields);
+        if (values.kind !== 'array' && values.kind !== 'set') {
+          throw new Panic(`in needs an array or a set, not a ${values.kind}.`, position);
+        }
+        return {
+          op: 'in',
+          field: condition.field,
+          values: values.elements.flatMap((value) => (value === undefined ? [] : [fieldValue(value, (given) => this.toNative(given, position))])),
+        };
+      }
+      default: {
+        const { position } = condition.value;
+        const value = await this.evaluate(condition.value, frame, fields);
+        return { op: condition.op, field: condition.field, value: fieldValue(value, (given) => this.toNative(given, position)) };
+      }
+    }
+  }
+
+  /**
+   * `add` or `remove`, from cant::Collections. On an entity's navigation field, it changes a
+   * relationship (docs/adr/0035-entity-relationships.md), and gives `CardinalityViolation` if it
+   * can't. Any other set is changed in place, rather than as the copy that native code is given.
+   */
+  private async addOrRemove(
+    expression: Extract<CompiledExpression, { type: 'call' }>,
+    frame: (RuntimeValue | undefined)[],
+    fields?: ReadonlyMap<string, RuntimeValue>,
+  ): Promise<RuntimeValue> {
+    const { position } = expression;
+    const change = expression.action === 'cant::Collections#add' ? 'add' : 'remove';
+    const [target, given] = expression.arguments;
+    if (target === undefined || given === undefined || target.type === 'omitted' || given.type === 'omitted') {
+      throw new Panic(`${change} needs a set and a value.`, position);
+    }
+    let set: RuntimeValue;
+    if (target.type === 'member') {
+      const object = await this.evaluate(target.object, frame, fields);
+      if (object.kind === 'entity' && this.entities.isToMany(object, target.name)) {
+        return this.entities.addOrRemove(change, object, target.name, await this.evaluate(given, frame, fields), position);
+      }
+      set = await this.member(object, target.name, target.position);
+    } else {
+      set = await this.evaluate(target, frame, fields);
+    }
+    const value = await this.evaluate(given, frame, fields);
+    if (set.kind !== 'set') {
+      throw new Panic(`${change} needs a set, not a ${set.kind}.`, position);
+    }
+    const index = set.elements.findIndex((element) => equal(element, value));
+    if (change === 'add' && index === -1) {
+      set.elements.push(value);
+    } else if (change === 'remove' && index !== -1) {
+      set.elements.splice(index, 1);
+    }
+    return NOTHING;
   }
 
   /** A binary operator's value (docs/adr/0019-operators.md). */
@@ -563,10 +787,14 @@ class Interpreter {
 
   /**
    * A member of a value (docs/adr/0027-object-shapes.md, 0023): an object's field, a map's member,
-   * or an error's `data`. A field or member with no value is `NOTHING`.
+   * an error's `data`, or a field of an entity or a page. One with no value is `NOTHING`.
    */
-  private member(value: RuntimeValue, name: string, position: SourcePosition): RuntimeValue {
+  private async member(value: RuntimeValue, name: string, position: SourcePosition): Promise<RuntimeValue> {
     switch (value.kind) {
+      case 'entity':
+        return this.entities.member(value, name, position);
+      case 'page':
+        return value.fields.get(name) ?? NOTHING;
       case 'object':
       case 'map':
         return value.members.find(([member]) => member === name)?.[1] ?? NOTHING;
@@ -582,7 +810,7 @@ class Interpreter {
   }
 
   /** A prefix operator's value (docs/adr/0019-operators.md). */
-  private unary(operator: '!' | '-' | 'isEmpty' | 'ignore' | 'reveal', value: RuntimeValue, position: SourcePosition): RuntimeValue {
+  private unary(operator: '!' | '-' | 'isEmpty' | 'reveal', value: RuntimeValue, position: SourcePosition): RuntimeValue {
     switch (operator) {
       case '!':
         if (value.kind === 'boolean') {
@@ -603,9 +831,6 @@ class Interpreter {
           return structuredClone(value.value);
         }
         break;
-      case 'ignore':
-        // The result keeps its error, which panics if the program uses it (docs/adr/0023-error-handling.md).
-        return value;
     }
     throw new Panic(`${operator} can't be applied to a ${value.kind}.`, position);
   }
@@ -632,6 +857,8 @@ class Interpreter {
         return value.kind === type.kind && value.elements.every((element) => element === undefined || this.isInstance(element, type.element, position));
       case 'map':
         return value.kind === 'map' && value.members.every(([, member]) => this.isInstance(member, type.value, position));
+      case 'page':
+        return value.kind === 'page' && value.entity === type.entity;
       case 'object':
         return (
           value.kind === 'object' &&
@@ -649,6 +876,8 @@ class Interpreter {
             return value.kind === 'object' && value.model === type.symbol;
           case 'enum':
             return value.kind === 'enum' && value.enum === type.symbol;
+          case 'entity':
+            return value.kind === 'entity' && value.entity === type.symbol;
           default:
             break;
         }
@@ -709,7 +938,7 @@ class Interpreter {
 
   /** A value converted to text, as an interpolation does (docs/adr/0011-converting-values-to-text.md). */
   private text(value: RuntimeValue, position: SourcePosition): string {
-    if (value.kind === 'stream' || value.kind === 'nothing' || value.kind === 'secret') {
+    if (value.kind === 'stream' || value.kind === 'nothing' || value.kind === 'secret' || value.kind === 'page') {
       throw new Panic(`This ${value.kind} can't be converted to text.`, position);
     }
     // An error, once it is narrowed, is its name, then its data as a model is (docs/adr/0011-converting-values-to-text.md#errors).
@@ -724,7 +953,8 @@ class Interpreter {
     if (value.kind === 'map') {
       return value.members.map(([name, member]) => `${name}: ${this.text(member, position)}`).join(', ');
     }
-    return toText(value);
+    // An entity is its `@id` (docs/adr/0011-converting-values-to-text.md).
+    return value.kind === 'entity' ? value.id : toText(value);
   }
 
   /** A value as native code is given it (docs/adr/0036-native-modules.md#representing-values). */
@@ -760,6 +990,11 @@ class Interpreter {
         return this.streams[value.name];
       case 'nothing':
         return undefined;
+      case 'entity':
+        // Only the standard library is given entities so far, which it holds as they are.
+        return value;
+      case 'page':
+        throw new Panic("A page can't be given to native code.", position);
       case 'secret':
         throw new Panic("A SECRET can't be given to native code.", position);
       case 'raised':
@@ -775,7 +1010,7 @@ class Interpreter {
     if (value === undefined) {
       return NOTHING;
     }
-    const base = baseOf(value);
+    const base = baseOf(value) ?? (value instanceof EntityValue ? value : undefined);
     if (base !== undefined) {
       return base;
     }
@@ -815,7 +1050,7 @@ class Interpreter {
     if (value.kind === 'stream' || value.kind === 'nothing' || value.kind === 'secret' || value.kind === 'raised') {
       throw new Panic(`An object can't hold ${value.kind === 'raised' ? 'an error' : `a ${value.kind}`}.`, position);
     }
-    if (value.kind === 'array' || value.kind === 'set' || value.kind === 'map') {
+    if (value.kind === 'array' || value.kind === 'set' || value.kind === 'map' || value.kind === 'entity' || value.kind === 'page') {
       throw new Panic(`The interpreter can't hold a ${value.kind} in an object yet.`, position);
     }
     return value;
@@ -832,21 +1067,6 @@ const BASE_KINDS: Record<Extract<CompiledTypeRef, { kind: 'base' }>['name'], Run
   FILE: undefined,
 };
 
-/** A base value, or an enum member's value, which arithmetic acts on. */
-function operandOf(value: RuntimeValue): BaseValue | undefined {
-  const base = value.kind === 'enum' ? value.value : value;
-  switch (base.kind) {
-    case 'text':
-    case 'number':
-    case 'boolean':
-    case 'dateTime':
-    case 'duration':
-      return base;
-    default:
-      return undefined;
-  }
-}
-
 /**
  * How two values are ordered, for `<`, `<=`, `>` and `>=` (docs/adr/0019-operators.md): numbers,
  * text by UTF-16 code unit, instants and durations, and enum values by their members' values. It
@@ -859,38 +1079,4 @@ function compare(left: RuntimeValue, right: RuntimeValue): number | undefined {
     return undefined;
   }
   return a.value < b.value ? -1 : a.value > b.value ? 1 : 0;
-}
-
-/**
- * Whether two values are equal, as `==` compares them (docs/adr/0019-operators.md): by value,
- * except objects and collections, which are equal only when they are the same one.
- */
-function equal(left: RuntimeValue, right: RuntimeValue): boolean {
-  if (left.kind === 'enum' || right.kind === 'enum') {
-    return equal(left.kind === 'enum' ? left.value : left, right.kind === 'enum' ? right.value : right);
-  }
-  if ('value' in left && 'value' in right) {
-    return left.kind === right.kind && left.value === right.value;
-  }
-  return left === right;
-}
-
-/** A JavaScript value's base value, if it is one (docs/adr/0036-native-modules.md#inferring-types). */
-function baseOf(value: unknown): BaseValue | undefined {
-  if (typeof value === 'string') {
-    return { kind: 'text', value };
-  }
-  if (typeof value === 'number') {
-    return { kind: 'number', value };
-  }
-  if (typeof value === 'boolean') {
-    return { kind: 'boolean', value };
-  }
-  if (value instanceof Date) {
-    return { kind: 'dateTime', value: value.getTime() };
-  }
-  if (CantDuration.is(value)) {
-    return { kind: 'duration', value: value.milliseconds };
-  }
-  return undefined;
 }

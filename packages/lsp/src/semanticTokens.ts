@@ -68,7 +68,7 @@ function roleOfMeaning(found: Meaning, declares: boolean): Role {
   if (symbol.kind === 'action') {
 return { type: 'function', modifiers };
 }
-  if (symbol.kind === 'const' || symbol.kind === 'secret' || symbol.kind === 'secretsStore') {
+  if (symbol.kind === 'const' || symbol.kind === 'secret' || symbol.kind === 'secretsStore' || symbol.kind === 'dataStore') {
 return { type: 'variable', modifiers: [...modifiers, 'readonly'] };
 }
   switch (symbol.typeKind) {
@@ -128,6 +128,10 @@ return undefined;
     case 'membershipLine':
     case 'exposedField':
     case 'hideBlock':
+    case 'fieldComparison':
+    case 'fieldEmpty':
+    case 'orderField':
+      // The fields an entity's lines name, and a query's (docs/adr/0051-storing-and-finding-entities.md).
       return { type: 'property' };
     default:
       return undefined;

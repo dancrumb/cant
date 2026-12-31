@@ -1,7 +1,7 @@
 // cant::Errors, the standard library module of built-in errors (docs/adr/0023-error-handling.md).
-// The interpreter raises them from operators, statements and conversions, whether or not a
-// program imports this module; a program imports it to name them. None of them has data. The
-// compiler embeds this file.
+// The interpreter raises them from operators, statements, conversions and operations on stored
+// entities, whether or not a program imports this module; a program imports it to name them. None
+// of them has data. The compiler embeds this file.
 
 // The right-hand side of `/` or `%` is zero (docs/adr/0019-operators.md).
 export error DivisionByZero
@@ -27,3 +27,10 @@ export error UnknownField
 // A change to a relationship, or a delete, would break a relation's cardinality
 // (docs/adr/0035-entity-relationships.md).
 export error CardinalityViolation
+
+// No entity matches a `single`, or an entity being updated is no longer stored
+// (docs/adr/0051-storing-and-finding-entities.md).
+export error NotFound
+
+// Another entity of the type has the same `identity` (docs/adr/0051-storing-and-finding-entities.md).
+export error Duplicate

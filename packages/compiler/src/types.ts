@@ -48,6 +48,8 @@ export type Type =
    */
   | { kind: 'result'; value: Type; errors: readonly ModuleSymbol[]; anyError: boolean; /** Whether the program ignores its errors. */ ignored?: true }
   | { kind: 'optional'; inner: Type }
+  /** `PAGE(E)`, what `pageOf` gives (docs/adr/0051-storing-and-finding-entities.md). */
+  | { kind: 'page'; entity: EntityType }
   /** `SECRET(T)`, whose value only `reveal` gives (docs/adr/0049-secrets.md). */
   | { kind: 'secret'; inner: Type }
   /** The unnamed type of `@subject` (docs/adr/0010-security.md). */
@@ -67,6 +69,8 @@ export type Type =
    * call works out the type it stands for from its arguments (docs/adr/0043-standard-library-generics.md).
    */
   | { kind: 'variable'; name: string; bound?: Type };
+
+export type EntityType = Extract<Type, { kind: 'entity' }>;
 
 export const BASE = (name: BaseName): Type => ({ kind: 'base', name });
 export const TEXT = BASE('TEXT');
@@ -135,6 +139,8 @@ export function describe(type: Type): string {
       return `${describe(type.inner)}?`;
     case 'secret':
       return isBase(type.inner, 'TEXT') ? 'SECRET' : `SECRET(${describe(type.inner)})`;
+    case 'page':
+      return `PAGE(${describe(type.entity)})`;
     case 'subject':
       return 'the type of @subject';
     case 'stream':
@@ -168,6 +174,10 @@ export function typeOf(ref: TypeRef, references: References): Type {
       return { kind: 'set', element: typeOf(ref.elementType, references) };
     case 'secretType':
       return { kind: 'secret', inner: ref.valueType === undefined ? TEXT : typeOf(ref.valueType, references) };
+    case 'pageType': {
+      const entity = typeOfSymbol(references.get(ref.entity));
+      return entity.kind === 'entity' ? { kind: 'page', entity } : UNCHECKED;
+    }
     case 'identifier':
     case 'qualifiedIdentifier':
       return typeOfSymbol(references.get(ref));
@@ -333,6 +343,8 @@ return sameSymbol(from.symbol, to.symbol);
         );
       case 'entity':
         return from.kind === 'entity' && sameSymbol(from.symbol, to.symbol);
+      case 'page':
+        return from.kind === 'page' && sameSymbol(from.entity.symbol, to.entity.symbol);
       case 'error':
         return from.kind === 'error' && (to.symbol === undefined || (from.symbol !== undefined && sameSymbol(from.symbol, to.symbol)));
       case 'result':

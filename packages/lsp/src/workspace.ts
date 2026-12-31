@@ -71,6 +71,7 @@ const SYMBOL_KINDS: Partial<Record<string, SymbolKind>> = {
   const: SymbolKind.Constant,
   secretsStore: SymbolKind.Object,
   secret: SymbolKind.Key,
+  dataStore: SymbolKind.Object,
   trigger: SymbolKind.Event,
   permissions: SymbolKind.Key,
   relation: SymbolKind.Interface,
@@ -81,7 +82,7 @@ const SYMBOL_KINDS: Partial<Record<string, SymbolKind>> = {
 const describeKind = (symbol: ModuleSymbol): string =>
   symbol.kind === 'type'
     ? (symbol.typeKind ?? 'type')
-    : { action: 'action', const: 'constant', secret: 'secret', secretsStore: 'secrets store' }[symbol.kind];
+    : { action: 'action', const: 'constant', secret: 'secret', secretsStore: 'secrets store', dataStore: 'data store' }[symbol.kind];
 
 /** The most lines of a declaration a hover shows. */
 const HOVER_LINES = 12;
@@ -382,6 +383,7 @@ continue;
         case 'const':
         case 'secretsStore':
         case 'secret':
+        case 'dataStore':
         case 'namespace':
           symbols.push(symbol(declaration.name.value, declaration.name.position));
           break;

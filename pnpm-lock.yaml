@@ -251,6 +251,10 @@ importers:
       commander:
         specifier: ^15.1.0
         version: 15.1.0
+    devDependencies:
+      '@dancrumb/cant-native':
+        specifier: workspace:^
+        version: link:../native
 
   packages/compiler:
     dependencies:

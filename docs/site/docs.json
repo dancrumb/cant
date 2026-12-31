@@ -37,7 +37,8 @@
           "language/collections",
           "language/models-and-enums",
           "language/modules",
-          "language/secrets"
+          "language/secrets",
+          "language/stored-entities"
         ]
       },
       {

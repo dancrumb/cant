@@ -1,5 +1,6 @@
 import { CantDuration, CantFile } from '@dancrumb/cant-native';
 import { toText, type BaseValue } from '@dancrumb/cant-shared';
+import { EntityValue, sameEntity } from '../runtime.ts';
 
 /**
  * Cant's equality and conversion to text, for values as native code holds them: plain JavaScript
@@ -28,12 +29,15 @@ return { kind: 'duration', value: value.milliseconds };
 
 /**
  * Whether two values are equal under `==` (docs/adr/0019-operators.md): base values by value, a
- * `FILE` by its URL (docs/adr/0017-faceted-types.md), and collections and objects only when they
+ * `FILE` by its URL and an entity by its `@id` (docs/adr/0017-faceted-types.md), and collections and objects only when they
  * are the same one.
  */
 export function equal(a: unknown, b: unknown): boolean {
   if (CantFile.is(a) || CantFile.is(b)) {
 return CantFile.is(a) && CantFile.is(b) && a.url().href === b.url().href;
+}
+  if (a instanceof EntityValue && b instanceof EntityValue) {
+return sameEntity(a, b);
 }
   const left = baseValue(a);
   const right = baseValue(b);
@@ -94,6 +98,9 @@ return toText(base);
 }
   if (CantFile.is(value)) {
 return value.url().href;
+}
+  if (value instanceof EntityValue) {
+return value.id;
 }
   if (Array.isArray(value) || value instanceof Map || value instanceof Set) {
 return memberTexts(value).join(', ');

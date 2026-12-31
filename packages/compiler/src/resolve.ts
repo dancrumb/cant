@@ -26,9 +26,10 @@ type Expected =
   | 'model'
   | 'entity'
   | 'action'
-  | 'secretsStore';
+  | 'secretsStore'
+  | 'dataStore';
 
-const ALLOWED: Record<Exclude<Expected, 'action' | 'secretsStore'>, readonly TypeKind[]> = {
+const ALLOWED: Record<Exclude<Expected, 'action' | 'secretsStore' | 'dataStore'>, readonly TypeKind[]> = {
   'value type': ['enum', 'model', 'entity'],
   type: ['enum', 'model', 'entity', 'error'],
   error: ['error'],
@@ -44,6 +45,7 @@ const ARTICLE: Record<Expected, string> = {
   entity: 'an entity',
   action: 'an action',
   secretsStore: 'a secrets store',
+  dataStore: 'a data store',
 };
 
 const KIND: Record<Exclude<ModuleSymbol['kind'], 'type'>, string> = {
@@ -51,6 +53,7 @@ const KIND: Record<Exclude<ModuleSymbol['kind'], 'type'>, string> = {
   const: 'a constant',
   secret: 'a secret',
   secretsStore: 'a secrets store',
+  dataStore: 'a data store',
 };
 
 const describeSymbol = (symbol: ModuleSymbol): string =>
@@ -61,7 +64,7 @@ const describeSymbol = (symbol: ModuleSymbol): string =>
       : 'a model';
 
 const fits = (symbol: ModuleSymbol, expected: Expected): boolean =>
-  expected === 'action' || expected === 'secretsStore'
+  expected === 'action' || expected === 'secretsStore' || expected === 'dataStore'
     ? symbol.kind === expected
     : symbol.kind === 'type' && symbol.typeKind !== undefined && ALLOWED[expected].includes(symbol.typeKind);
 
@@ -77,7 +80,10 @@ export type References = Map<Name, ModuleSymbol>;
  * - the named `data` model of an error, and the models in an entity's `models` block;
  * - the entities at each end of a relation, and in `@subject is <type>`;
  * - the action each trigger runs;
- * - the store of each secret, and the store that another store is (docs/adr/0049-secrets.md).
+ * - the store of each secret, and the store that another store is (docs/adr/0049-secrets.md);
+ * - the data store each entity has an affinity with, and the one another data store is declared `from`
+ *   (docs/adr/0050-data-stores.md);
+ * - the entities that queries and `create` name (docs/adr/0051-storing-and-finding-entities.md).
  *
  * It also reports a `SECRET` written where a value can't be one, and a secret that isn't `TEXT` or a model.
  *
@@ -231,13 +237,17 @@ resolveType(argument, namespace);
       case 'mapType':
         resolveType(type.valueType, namespace);
         break;
+      case 'pageType':
+        resolve(type.entity, namespace, 'entity');
+        break;
       default:
         break;
     }
   };
 
   // Find the names inside expressions and statements that aren't local: the types after
-  // `instanceOf`, the errors in `raise` statements and the entities in `@subject is <type>`.
+  // `instanceOf`, the errors in `raise` statements, and the entities in `@subject is <type>`,
+  // queries and `create`.
   const walk = (node: unknown, namespace: string): void => {
     if (Array.isArray(node)) {
       for (const child of node) {
@@ -259,6 +269,11 @@ resolveType(target, namespace, 'type');
       }
       case 'raise':
         resolve(typed.error as Name, namespace, 'error');
+        break;
+      case 'pageOf':
+      case 'single':
+      case 'create':
+        resolve(typed.entity as Name, namespace, 'entity');
         break;
       case 'isPredicate': {
         const subjectType = typed.subjectType as Name | { type: 'builtIn' };
@@ -337,6 +352,14 @@ resolveType(declaration.valueType, namespace);
           checkNative(module, declaration.implementation, "A secrets store's module", report);
         }
         break;
+      case 'dataStore':
+        if (declaration.implementation.type === 'string') {
+          checkNative(module, declaration.implementation, "A data store's module", report);
+        } else {
+          resolve(declaration.implementation, namespace, 'dataStore');
+        }
+        walk(declaration.parameters, namespace);
+        break;
       case 'secret':
         if (declaration.valueType !== undefined) {
           resolveSecretValue(declaration.valueType, namespace);
@@ -365,7 +388,9 @@ resolveType(declaration.valueType, namespace);
 for (const model of line.models) {
 resolve(model, namespace, 'model');
 }
-}
+} else if (line.type === 'affinityLine') {
+            resolve(line.store, namespace, 'dataStore');
+          }
         }
         break;
       case 'relation':
@@ -382,7 +407,7 @@ resolve(model, namespace, 'model');
   }
 }
 
-/** The module of a native action, or of a secrets store, must be a local file (docs/adr/0031-module-resolution.md). */
+/** The module of a native action, or of a store, must be a local file (docs/adr/0031-module-resolution.md). */
 function checkNative(
   module: Module,
   native: StringLiteral,

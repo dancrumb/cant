@@ -93,7 +93,7 @@ ExportableDeclaration
   = exported:(@ExportKeyword __)?
     declaration:(
       Action / EnumDeclaration / ModelDeclaration / Entity / ErrorDeclaration / ConstDeclaration
-      / SecretsStoreDeclaration / SecretDeclaration
+      / SecretsStoreDeclaration / SecretDeclaration / DataStoreDeclaration
     ) {
       return exported === null
         ? declaration
@@ -217,6 +217,7 @@ TypeRef
   / UnknownType
   / SetType
   / SecretType
+  / PageType
   / Enum
   / ArrayType
   / MapType
@@ -260,6 +261,12 @@ SetType
 SecretType
   = SecretTypeKeyword valueType:(_ "(" _ @TypeRef _ ")")? {
       return u('secretType', { ...(valueType && { valueType }), position: toPosition(location()) });
+    }
+
+// `PAGE(User)`: what `pageOf` gives (docs/adr/0051-storing-and-finding-entities.md).
+PageType
+  = PageKeyword _ "(" _ entity:Name _ ")" {
+      return u('pageType', { entity, position: toPosition(location()) });
     }
 
 // An inline enum (docs/adr/0013-enums.md).
@@ -333,7 +340,7 @@ ExpressionStatement
 
 // The target is an identifier, or ends in a member or an index.
 AssignmentStatement
-  = target:Postfix &{ return ASSIGNABLE.has(target.type); } _ ":=" _ value:Expression {
+  = target:Postfix &{ return ASSIGNABLE.has(target.type); } _ ":=" _ value:StatementValue {
       return u('assignment', { target, value, position: toPosition(location()) });
     }
 
@@ -351,7 +358,7 @@ IgnoredStatement
 
 // A bare `return` is for actions that return `VOID`; `NOTHING` can only be written here.
 ReturnStatement
-  = ReturnKeyword argument:(__ @(Nothing / Expression))? {
+  = ReturnKeyword argument:(__ @(Nothing / StatementValue))? {
       return u('return', { ...(argument && { argument }), position: toPosition(location()) });
     }
 
@@ -365,7 +372,7 @@ RaiseStatement
     }
 
 PassStatement
-  = PassKeyword __ argument:Expression {
+  = PassKeyword __ argument:StatementValue {
       return u('pass', { argument, position: toPosition(location()) });
     }
 
@@ -542,6 +549,7 @@ EntityLine
   / ModelsBlock
   / ExposeBlock
   / HideBlock
+  / AffinityLine
 
 SubjectLine
   = "subject" !IdentifierPart { return u('subjectLine', { position: toPosition(location()) }); }
@@ -599,6 +607,12 @@ HideItem
   = AllBuiltIn
   / Identifier
 
+// The data store that holds the entity (docs/adr/0050-data-stores.md).
+AffinityLine
+  = "affinity" !IdentifierPart __ store:Name {
+      return u('affinityLine', { store, position: toPosition(location()) });
+    }
+
 // ----- Errors: docs/adr/0023-error-handling.md -----
 
 ErrorDeclaration
@@ -632,11 +646,169 @@ SecretDeclaration
       return u('secret', { name, ...(valueType && { valueType }), store, position: toPosition(location()) });
     }
 
+// ----- Data stores: docs/adr/0050-data-stores.md -----
+
+DataStoreDeclaration
+  = DataStoreKeyword __ name:Identifier __ FromKeyword __ implementation:(ConstantStringLiteral / Name)
+    parameters:(
+      Newline Indent block:(Samedent ParametersKeyword @NamedValueBlock)? Dedent
+      &{ return block !== null; } { return block; }
+    )? {
+      return u('dataStore', {
+        name,
+        implementation,
+        ...(parameters && { parameters }),
+        position: toPosition(location()),
+      });
+    }
+
 // ----- Expressions: docs/adr/0019-operators.md -----
 
 // One rule per level of precedence, from the loosest to the tightest.
 Expression
-  = OrExpression
+  = DataExpression
+  / OrExpression
+
+// ----- Stored entities: docs/adr/0051-storing-and-finding-entities.md -----
+
+// These bind more loosely than any operator, so `ignore` before one applies to all of it.
+DataExpression
+  = IgnoreKeyword __ argument:DataOperation {
+      return u('unary', { operator: 'ignore', argument, position: toPosition(location()) });
+    }
+  / DataOperation
+
+DataOperation
+  = PageQuery
+  / SingleQuery
+  / Create
+  / Update
+  / DeleteEntity
+
+PageQuery
+  = PageOfKeyword __ entity:Name where:(__ @Where)? orderBy:(__ @OrderBy)?
+    offset:(__ @Offset)? __ size:Size {
+      return u('pageOf', {
+        entity,
+        ...(where && { where }),
+        ...(orderBy && { orderBy }),
+        ...(offset && { offset }),
+        size,
+        position: toPosition(location()),
+      });
+    }
+
+SingleQuery
+  = SingleKeyword __ entity:Name where:(__ @Where)? orderBy:(__ @OrderBy)? {
+      return u('single', {
+        entity,
+        ...(where && { where }),
+        ...(orderBy && { orderBy }),
+        position: toPosition(location()),
+      });
+    }
+
+Where
+  = WhereKeyword _ @Condition
+
+OrderBy
+  = OrderByKeyword __ head:OrderField tail:(_ "," _ @OrderField)* { return [head, ...tail]; }
+
+Offset
+  = OffsetKeyword _ @Additive
+
+Size
+  = SizeKeyword _ @Additive
+
+// `name :=` is the next argument, as in `Show(single User orderBy age, name := name)`.
+OrderField
+  = field:Identifier !(_ ":=") direction:(__ @(AscKeyword { return 'asc'; } / DescKeyword { return 'desc'; }))? {
+      return u('orderField', { field, ...(direction && { direction }), position: toPosition(location()) });
+    }
+
+Condition
+  = head:AndCondition tail:(_ OrKeyword _ @AndCondition)* {
+      return tail.length === 0
+        ? head
+        : u('conditionGroup', { operator: 'or', conditions: [head, ...tail], position: toPosition(location()) });
+    }
+
+AndCondition
+  = head:FieldTest tail:(_ AndKeyword _ @FieldTest)* {
+      return tail.length === 0
+        ? head
+        : u('conditionGroup', { operator: 'and', conditions: [head, ...tail], position: toPosition(location()) });
+    }
+
+FieldTest
+  = "!" !"=" _ condition:(FieldEmpty / "(" _ @Condition _ ")") {
+      return u('negatedCondition', { condition, position: toPosition(location()) });
+    }
+  / FieldEmpty
+  / "(" _ @Condition _ ")"
+  / field:Identifier _ operator:ComparisonOperator _ value:Additive {
+      return u('fieldComparison', { field, operator, value, position: toPosition(location()) });
+    }
+
+FieldEmpty
+  = IsEmptyKeyword _ field:Identifier { return u('fieldEmpty', { field, position: toPosition(location()) }); }
+
+Create
+  = CreateKeyword __ entity:Name args:(_ "(" _ list:ArgumentList? _ ")" { return list ?? []; })? data:(_ WithKeyword __ @Expression)? {
+      return u('create', {
+        entity,
+        ...(args !== null && { arguments: args }),
+        ...(data && { data }),
+        position: toPosition(location()),
+      });
+    }
+
+Update
+  = UpdateKeyword __ &(Name / BuiltIn) target:Postfix changes:(_ WithKeyword _ @ObjectValue)? {
+      return u('update', { target, ...(changes && { changes }), position: toPosition(location()) });
+    }
+
+DeleteEntity
+  = DeleteKeyword __ target:(BuiltIn / Identifier) {
+      return u('deleteEntity', { target, position: toPosition(location()) });
+    }
+
+// The value that ends an assignment, a `return` or a `pass`. A query there can have its clauses
+// on lines of their own, indented below it.
+StatementValue
+  = ignore:(IgnoreKeyword __)? query:BlockQuery {
+      return ignore === null
+        ? query
+        : u('unary', { operator: 'ignore', argument: query, position: toPosition(location()) });
+    }
+  / Expression
+
+BlockQuery
+  = type:(PageOfKeyword { return 'pageOf'; } / SingleKeyword { return 'single'; }) __ entity:Name
+    Newline Indent first:(Samedent @QueryClause)? rest:(Newline Samedent @QueryClause)* Dedent
+    &{ return first !== null; } {
+      const order = ['where', 'orderBy', 'offset', 'size'];
+      const clauses = {};
+      let last = -1;
+      for (const { kind, value } of [first, ...rest]) {
+        const index = order.indexOf(kind);
+        if (type === 'single' && index > 1) error(`\`single\` finds one entity, so it can't have \`${kind}\`.`);
+        if (index === last) error(`A query can only have one \`${kind}\`.`);
+        if (index < last) error(`\`${kind}\` goes before \`${order[last]}\` in a query.`);
+        last = index;
+        clauses[kind] = value;
+      }
+      if (type === 'pageOf' && !clauses.size) error('`pageOf` needs a `size`, the most entities the page can have.');
+      return u(type, { entity, ...clauses, position: toPosition(location()) });
+    }
+
+QueryClause
+  = value:Where { return { kind: 'where', value }; }
+  / value:OrderBy { return { kind: 'orderBy', value }; }
+  / value:Offset { return { kind: 'offset', value }; }
+  / value:Size { return { kind: 'size', value }; }
+
+// ----- Operators: docs/adr/0019-operators.md -----
 
 OrExpression
   = head:AndExpression tail:(_ OrKeyword _ right:AndExpression { return ['or', right]; })* {
@@ -991,6 +1163,7 @@ Keyword
   / IgnoreKeyword
   / SecretTypeKeyword
   / RevealKeyword
+  / PageKeyword
 
 ImportKeyword      = "import"      !IdentifierPart
 NamespaceKeyword   = "namespace"   !IdentifierPart
@@ -1035,16 +1208,17 @@ InstanceOfKeyword  = "instanceOf"  !IdentifierPart
 IgnoreKeyword      = "ignore"      !IdentifierPart
 SecretTypeKeyword  = "SECRET"      !IdentifierPart
 RevealKeyword      = "reveal"      !IdentifierPart
+PageKeyword        = "PAGE"        !IdentifierPart
 
 // Contextual keywords: special only where they are used, so not listed in Keyword.
 IntoKeyword        = "into"        !IdentifierPart  // in an import
 AsKeyword          = "as"          !IdentifierPart  // in an import, a re-export and an entity's expose block
 RaisesKeyword      = "raises"      !IdentifierPart  // in an action's signature
-WithKeyword        = "with"        !IdentifierPart  // in a raise statement and a membership line
+WithKeyword        = "with"        !IdentifierPart  // in a raise statement, a membership line, `create` and `update`
 DataKeyword        = "data"        !IdentifierPart  // in an error declaration
 AuthKeyword        = "auth"        !IdentifierPart  // in a trigger's block
 ArgumentsKeyword   = "arguments"   !IdentifierPart  // in a trigger's block
-ParametersKeyword  = "parameters"  !IdentifierPart  // in a trigger's block
+ParametersKeyword  = "parameters"  !IdentifierPart  // in a trigger's or a dataStore's block
 HasKeyword         = "has"         !IdentifierPart  // in a permissions declaration
 NativeKeyword      = "native"      !IdentifierPart  // in an action's block
 AssertionsKeyword  = "assertions"  !IdentifierPart  // in a trigger's block
@@ -1053,7 +1227,18 @@ IsKeyword          = "is"          !IdentifierPart  // in a predicate
 WithinKeyword      = "within"      !IdentifierPart  // in a predicate
 SecretsStoreKeyword = "secretsStore" !IdentifierPart  // starting a declaration
 SecretKeyword      = "secret"      !IdentifierPart  // starting a declaration
-FromKeyword        = "from"        !IdentifierPart  // in a secretsStore or secret declaration
+FromKeyword        = "from"        !IdentifierPart  // in a secretsStore, secret or dataStore declaration
+DataStoreKeyword   = "dataStore"   !IdentifierPart  // starting a declaration
+PageOfKeyword      = "pageOf"      !IdentifierPart  // before an entity's name
+SingleKeyword      = "single"      !IdentifierPart  // before an entity's name
+CreateKeyword      = "create"      !IdentifierPart  // before an entity's name
+UpdateKeyword      = "update"      !IdentifierPart  // before a name or a built-in value
+WhereKeyword       = "where"       !IdentifierPart  // in a query
+OrderByKeyword     = "orderBy"     !IdentifierPart  // in a query
+AscKeyword         = "asc"         !IdentifierPart  // in a query's `orderBy`
+DescKeyword        = "desc"        !IdentifierPart  // in a query's `orderBy`
+OffsetKeyword      = "offset"      !IdentifierPart  // in a query
+SizeKeyword        = "size"        !IdentifierPart  // in a query
 
 // ----- Whitespace, comments and indentation -----
 

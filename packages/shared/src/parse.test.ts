@@ -391,7 +391,8 @@ test('parses delete, and ignore before an assignment or delete', () => {
       },
     },
   ]);
-  assert.throws(() => parseBody('delete user'), ParseError);
+  // `delete user` removes a stored entity, so it is an expression (docs/adr/0051-storing-and-finding-entities.md).
+  assert.throws(() => parseBody('delete user()'), ParseError);
 });
 
 test('parses raise, pass and assert', () => {
@@ -1433,4 +1434,175 @@ test('reserves reveal and SECRET, but not secret, secretsStore or from', () => {
   parse('action A(from: TEXT): VOID\n    body\n        secret := from\n        secretsStore := secret');
   assert.throws(() => parse('const reveal := 1'), ParseError);
   assert.throws(() => parse('const SECRET := 1'), ParseError);
+});
+
+const inBody = (...statements: string[]): string =>
+  ['action A(): VOID', '    body', ...statements.map((statement) => `        ${statement}`)].join('\n');
+
+/** The value of the only statement in an action, which gives it to `x`. */
+const valueOf = (...value: string[]): unknown => {
+  const [first = '', ...rest] = value;
+  const action = parse(inBody(`x := ${first}`, ...rest)).children[0] as ActionDeclaration;
+  const [statement] = action.children;
+  assert.ok(statement?.type === 'assignment');
+  return withoutPositions(statement.value);
+};
+
+test('parses data stores, their parameters and an entity\'s affinity', () => {
+  const [main, reports, user] = withoutPositions(
+    parse(
+      [
+        'dataStore Main from "./postgres.js"',
+        '    parameters',
+        '        host := "db"',
+        '        // The password is a secret.',
+        '        password := reveal DB_PASSWORD',
+        'export dataStore Reports from Postgres::Store',
+        'entity User',
+        '    affinity db::Main',
+      ].join('\n'),
+    ).children,
+  ) as unknown[];
+  assert.deepEqual(main, {
+    type: 'dataStore',
+    name: identifier('Main'),
+    implementation: string('./postgres.js'),
+    parameters: [
+      { type: 'namedValue', name: identifier('host'), value: string('db') },
+      {
+        type: 'namedValue',
+        name: identifier('password'),
+        value: { type: 'unary', operator: 'reveal', argument: identifier('DB_PASSWORD') },
+      },
+    ],
+  });
+  assert.deepEqual(reports, {
+    type: 'dataStore',
+    name: identifier('Reports'),
+    implementation: qualified('Postgres', 'Store'),
+    exported: true,
+  });
+  assert.deepEqual(user, {
+    type: 'entity',
+    name: identifier('User'),
+    lines: [{ type: 'affinityLine', store: qualified('db', 'Main') }],
+  });
+  assert.throws(() => parse('dataStore Main'), ParseError);
+  assert.throws(() => parse('dataStore Main from "./x.js"\n    host := "db"'), ParseError);
+});
+
+test('parses queries, on one line or with a clause on each', () => {
+  const expected = {
+    type: 'pageOf',
+    entity: identifier('Task'),
+    where: {
+      type: 'conditionGroup',
+      operator: 'and',
+      conditions: [
+        { type: 'fieldComparison', field: identifier('owner'), operator: '==', value: identifier('owner') },
+        { type: 'fieldComparison', field: identifier('done'), operator: '==', value: boolean(false) },
+      ],
+    },
+    orderBy: [
+      { type: 'orderField', field: identifier('due'), direction: 'desc' },
+      { type: 'orderField', field: identifier('title') },
+    ],
+    offset: identifier('offset'),
+    size: number(20),
+  };
+  assert.deepEqual(
+    valueOf('pageOf Task where owner == owner and done == false orderBy due desc, title offset offset size 20'),
+    expected,
+  );
+  assert.deepEqual(
+    valueOf(
+      'pageOf Task',
+      '    where owner == owner and done == false',
+      '    // The most urgent first.',
+      '    orderBy due desc, title',
+      '    offset offset',
+      '    size 20',
+    ),
+    expected,
+  );
+  assert.deepEqual(valueOf('single db::User'), { type: 'single', entity: qualified('db', 'User') });
+  parse(inBody('return pageOf Task', '    size 1'));
+  parse(inBody('pass single Task', '    where a == b'));
+  assert.throws(() => parse(inBody('x := pageOf Task where a == b')), ParseError);
+  assert.throws(() => parse(inBody('x := pageOf Task', '    where a == b')), /needs a `size`/);
+  assert.throws(() => parse(inBody('x := pageOf Task', '    size 1', '    offset 2')), /`offset` goes before `size`/);
+  assert.throws(() => parse(inBody('x := pageOf Task', '    size 1', '    size 2')), /only have one `size`/);
+  assert.throws(() => parse(inBody('x := single Task', '    size 1')), /can't have `size`/);
+});
+
+test('parses conditions, whose left side is always a field', () => {
+  const { where } = valueOf('single T where !(a in b or isEmpty c) and !isEmpty d') as { where: unknown };
+  assert.deepEqual(where, {
+    type: 'conditionGroup',
+    operator: 'and',
+    conditions: [
+      {
+        type: 'negatedCondition',
+        condition: {
+          type: 'conditionGroup',
+          operator: 'or',
+          conditions: [
+            { type: 'fieldComparison', field: identifier('a'), operator: 'in', value: identifier('b') },
+            { type: 'fieldEmpty', field: identifier('c') },
+          ],
+        },
+      },
+      { type: 'negatedCondition', condition: { type: 'fieldEmpty', field: identifier('d') } },
+    ],
+  });
+  for (const condition of ['18 < age', 'owner.name == name', 'active', 'a + 1 == 2', '@subject == owner']) {
+    assert.throws(() => parse(inBody(`x := single T where ${condition}`)), ParseError, condition);
+  }
+});
+
+test('parses create, update and delete', () => {
+  assert.deepEqual(valueOf('create User(email, name := n) with record'), {
+    type: 'create',
+    entity: identifier('User'),
+    arguments: [argument(identifier('email')), argument(identifier('n'), 'name')],
+    data: identifier('record'),
+  });
+  assert.deepEqual(valueOf('create User()'), { type: 'create', entity: identifier('User'), arguments: [] });
+  assert.deepEqual(valueOf('update @subject with { name := n }'), {
+    type: 'update',
+    target: builtIn('subject'),
+    changes: { type: 'object', items: [{ type: 'objectItem', name: identifier('name'), value: identifier('n') }] },
+  });
+  assert.deepEqual(valueOf('ignore delete user'), {
+    type: 'unary',
+    operator: 'ignore',
+    argument: { type: 'deleteEntity', target: identifier('user') },
+  });
+  // They bind more loosely than any operator.
+  assert.throws(() => parse(inBody('x := (update user) == 1 and update user')), ParseError);
+  assert.deepEqual(valueOf('(single User).name'), {
+    type: 'member',
+    object: { type: 'single', entity: identifier('User') },
+    property: identifier('name'),
+  });
+});
+
+test('reads a comma after an order as the next argument when a named one follows', () => {
+  const call = valueOf('Show(single User orderBy age, name := name)') as { arguments: unknown[] };
+  assert.equal(call.arguments.length, 2);
+});
+
+test('parses PAGE types, and reserves only PAGE', () => {
+  const action = parse('action A(): PAGE(db::User)\n    body\n        return a').children[0] as ActionDeclaration;
+  assert.deepEqual(withoutPositions(action.returnType), { type: 'pageType', entity: qualified('db', 'User') });
+  assert.throws(() => parse('const PAGE := 1'), ParseError);
+  parse(
+    inBody(
+      'single := pageOf + create(update) - update (size)',
+      'where := offset.size',
+      'orderBy := asc[desc]',
+      'affinity := dataStore',
+      'update := parameters',
+    ),
+  );
 });

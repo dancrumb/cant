@@ -18,6 +18,13 @@ export interface NavigationField {
   far: ModuleSymbol;
   /** The cardinality written beside the far end, which decides the field's type. */
   farCardinality: Cardinality;
+  /** The cardinality written beside this entity: how many of it each entity at the far end is related to. */
+  nearCardinality: Cardinality;
+  /**
+   * Whether this entity's stored contents hold the reference (docs/adr/0050-data-stores.md#relations):
+   * the end that reaches a single entity, or the one written first if both do.
+   */
+  held: boolean;
   relation: RelationDeclaration;
 }
 
@@ -26,6 +33,39 @@ interface GroupKind {
   name: Identifier;
   entity: EntityDeclaration;
   roles: Set<string>;
+}
+
+/** Whether an end of a relation reaches at most one entity. */
+export const isSingle = (cardinality: Cardinality): boolean => cardinality === '1' || cardinality === '0..1';
+
+/**
+ * The names an entity exposes its model's fields under, each with the field's name in the model
+ * (docs/adr/0022-entities.md): with `@all`, every field that isn't hidden, and those that are
+ * listed, which `as` renames.
+ */
+export function exposedFields(entity: EntityDeclaration, modelFields: readonly string[]): Map<string, string> {
+  const exposed = new Map<string, string>();
+  const items = entity.lines.filter((line) => line.type === 'exposeBlock').flatMap((line) => line.items);
+  const hidden = new Set(
+    entity.lines.filter((line) => line.type === 'hideBlock').flatMap((line) => line.items.flatMap((item) => (item.type === 'identifier' ? [item.value] : []))),
+  );
+  if (items.some((item) => item.type === 'builtIn')) {
+    for (const name of modelFields) {
+      if (!hidden.has(name)) {
+        exposed.set(name, name);
+      }
+    }
+  }
+  for (const item of items) {
+    if (item.type === 'builtIn') {
+      continue;
+    }
+    if (item.as !== undefined) {
+      exposed.delete(item.field.value);
+    }
+    exposed.set(item.as?.value ?? item.field.value, item.field.value);
+  }
+  return exposed;
 }
 
 const keyOf = (symbol: ModuleSymbol): string => `${symbol.module}::${symbol.name}`;
@@ -78,11 +118,11 @@ continue;
       if (left === undefined || right === undefined) {
 continue;
 }
-      const ends: [ModuleSymbol, Identifier, ModuleSymbol, Cardinality][] = [
-        [left, relation.left.field, right, relation.right.cardinality],
-        [right, relation.right.field, left, relation.left.cardinality],
+      const ends: [ModuleSymbol, Identifier, ModuleSymbol, Cardinality, Cardinality, boolean][] = [
+        [left, relation.left.field, right, relation.right.cardinality, relation.left.cardinality, true],
+        [right, relation.right.field, left, relation.left.cardinality, relation.right.cardinality, false],
       ];
-      for (const [entity, field, far, farCardinality] of ends) {
+      for (const [entity, field, far, farCardinality, nearCardinality, first] of ends) {
         let fields = navigation.get(keyOf(entity));
         if (fields === undefined) {
           fields = new Map();
@@ -100,7 +140,14 @@ continue;
           );
           continue;
         }
-        fields.set(field.value, { name: field, far, farCardinality, relation });
+        fields.set(field.value, {
+          name: field,
+          far,
+          farCardinality,
+          nearCardinality,
+          held: isSingle(farCardinality) && (first || !isSingle(nearCardinality)),
+          relation,
+        });
       }
     }
   }

@@ -287,3 +287,77 @@ test('formats secrets, secrets stores and reveal', () => {
     ),
   );
 });
+
+test('formats data stores, affinities and PAGE types', () => {
+  formatsTo(
+    lines(
+      'export   dataStore Main  from "./postgres.js"   // the main one',
+      '  parameters',
+      '     host:="db"',
+      '     // a secret',
+      '     password :=  reveal PASSWORD',
+      'dataStore Other from   Postgres::Store',
+      'entity User',
+      '  affinity   Main',
+      'action A(page: PAGE( User )):VOID',
+      '    body',
+    ).trimEnd() + '\n        // nothing\n',
+    lines(
+      'export dataStore Main from "./postgres.js"  // the main one',
+      '    parameters',
+      '        host := "db"',
+      '        // a secret',
+      '        password := reveal PASSWORD',
+      'dataStore Other from Postgres::Store',
+      'entity User',
+      '    affinity Main',
+      'action A(page: PAGE(User)): VOID',
+      '    body',
+      '        // nothing',
+    ),
+  );
+});
+
+test('formats the operations on entities', () => {
+  formatsTo(
+    inBody(
+      'x := pageOf  Task where (a==b and c in d) or !( e<1 ) or !isEmpty f orderBy g   desc,h offset (n-1)*20 size 20',
+      'y := (single User where email==email).name',
+      'z := Show((single User orderBy a), b)',
+      'z := Show((single User orderBy a), b := c)',
+      'create  User( email,name:=n ) with  record',
+      'ignore   update user with {name:=n}',
+      'delete   @subject',
+      'w := (ignore single User) == 1',
+    ),
+    inBody(
+      'x := pageOf Task where (a == b and c in d) or !(e < 1) or !isEmpty f orderBy g desc, h offset (n - 1) * 20 size 20',
+      'y := (single User where email == email).name',
+      'z := Show((single User orderBy a), b)',
+      'z := Show((single User orderBy a), b := c)',
+      'create User(email, name := n) with record',
+      'ignore update user with { name := n }',
+      'delete @subject',
+      'w := (ignore single User) == 1',
+    ),
+  );
+});
+
+test('keeps the clauses of a query on their own lines', () => {
+  formatsTo(
+    inBody(
+      'return ignore pageOf Task // the tasks',
+      '  where a==b // mine',
+      '  // in order',
+      '  orderBy c',
+      '  size   20',
+    ),
+    inBody(
+      'return ignore pageOf Task  // the tasks',
+      '    where a == b  // mine',
+      '    // in order',
+      '    orderBy c',
+      '    size 20',
+    ),
+  );
+});

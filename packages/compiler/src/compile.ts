@@ -6,6 +6,7 @@ import {
   type ActionDeclaration,
   type BaseValue,
   type CompiledAction,
+  type CompiledCondition,
   type CompiledEntity,
   type CompiledExpression,
   type CompiledField,
@@ -16,10 +17,12 @@ import {
   type CompiledTarget,
   type CompiledTrigger,
   type CompiledTypeRef,
+  type Condition,
   type EntityDeclaration,
   type Expression,
   type Field,
   type Identifier,
+  type Name,
   type ObjectInstance,
   type Parameter,
   type RelationDeclaration,
@@ -33,7 +36,9 @@ import {
 } from '@dancrumb/cant-shared';
 import type { Position } from 'unist';
 import type { LocalBinding } from './bodies.ts';
+import { affinityOf, implementedDataStore } from './dataStores.ts';
 import type { Diagnostic } from './diagnostic.ts';
+import { exposedFields } from './entities.ts';
 import { ConstantValues } from './evaluate.ts';
 import { fileSystemHost, type Host } from './host.ts';
 import { symbolOf, type Module, type ModuleSymbol } from './modules.ts';
@@ -122,6 +127,7 @@ return path;
       actions: {},
       constants: {},
       secrets: {},
+      dataStores: {},
       relations: [],
       permissions: [],
       triggers: [],
@@ -162,6 +168,7 @@ continue;
             break;
           case 'entity':
             program.types[this.idOfDeclaration(declaration.name)] = this.entity(declaration);
+            this.affinity(declaration, program);
             break;
           case 'action':
             program.actions[this.idOfDeclaration(declaration.name)] = this.action(declaration);
@@ -262,6 +269,7 @@ throw new Error(`The compiler couldn't resolve a name at ${this.where(name.posit
         return { kind: 'map', value: this.typeRef(ref.valueType) };
       case 'secretType':
       case 'genericType':
+      case 'pageType':
         return this.fromType(this.checkedType(ref));
       case 'identifier':
       case 'qualifiedIdentifier': {
@@ -308,6 +316,8 @@ return { kind: 'named', symbol: this.symbolId(type.symbol) };
         return { kind: 'optional', inner: this.fromType(type.inner) };
       case 'secret':
         return { kind: 'secret', inner: this.fromType(type.inner) };
+      case 'page':
+        return { kind: 'page', entity: this.symbolId(type.entity.symbol) };
       case 'subject':
         return { kind: 'subject' };
       case 'stream':
@@ -449,28 +459,8 @@ frame.slot(parameter.name);
     const model = modelSymbol?.declaration?.type === 'model' ? modelSymbol.declaration : undefined;
     const modelFields = model?.fields.map((field) => field.name.value) ?? [];
 
-    // `expose` and `hide`, with `@all` and renaming (docs/adr/0022-entities.md).
-    const exposed = new Map<string, string>();
-    const items = entity.lines.filter((line) => line.type === 'exposeBlock').flatMap((line) => line.items);
-    const hidden = new Set(
-      entity.lines.filter((line) => line.type === 'hideBlock').flatMap((line) => line.items.flatMap((item) => (item.type === 'identifier' ? [item.value] : []))),
-    );
-    if (items.some((item) => item.type === 'builtIn')) {
-      for (const name of modelFields) {
-if (!hidden.has(name)) {
-exposed.set(name, name);
-}
-}
-    }
-    for (const item of items) {
-      if (item.type === 'builtIn') {
-continue;
-}
-      if (item.as !== undefined) {
-exposed.delete(item.field.value);
-}
-      exposed.set(item.as?.value ?? item.field.value, item.field.value);
-    }
+    const exposed = exposedFields(entity, modelFields);
+    const affinity = affinityOf(entity, this.checked.references);
 
     const navigation: CompiledEntity['navigation'] = {};
     for (const [name, field] of this.checked.navigation.get(keyOf(symbol)) ?? []) {
@@ -481,6 +471,7 @@ exposed.delete(item.field.value);
         cardinality: field.farCardinality,
         inverse: (leftIsThis ? relation.right.field : relation.left.field).value,
         relation: this.relationIndexes.get(relation) ?? -1,
+        held: field.held,
       };
     }
 
@@ -489,6 +480,8 @@ exposed.delete(item.field.value);
     const membership = entity.lines.find((line) => line.type === 'membershipLine');
     return {
       kind: 'entity',
+      name: entity.name.value,
+      ...(affinity !== undefined && { affinity: this.symbolId(affinity) }),
       model: modelSymbol === undefined ? '' : this.symbolId(modelSymbol),
       exposed: Object.fromEntries(exposed),
       identity: (identityLine?.fields ?? []).map((field) => (field.value in navigation ? { navigation: field.value } : { field: field.value })),
@@ -500,6 +493,35 @@ exposed.delete(item.field.value);
       ...(membership !== undefined && {
         membership: { member: membership.member.value, group: membership.group.value, ...(membership.roles !== undefined && { roles: membership.roles.value }) },
       }),
+    };
+  }
+
+  /** Add the data store an entity has an affinity with, which is initialized when the program starts (docs/adr/0050-data-stores.md). */
+  private affinity(entity: EntityDeclaration, program: CompiledProgram): void {
+    const symbol = affinityOf(entity, this.checked.references);
+    if (symbol === undefined || program.dataStores[this.symbolId(symbol)] !== undefined) {
+      return;
+    }
+    const store = implementedDataStore(symbol, this.checked.references);
+    if (symbol.declaration?.type !== 'dataStore' || store?.declaration.implementation.type !== 'string') {
+      throw new Error(`The compiler couldn't resolve a data store at ${this.where(entity.position)}.`);
+    }
+    const { module } = this;
+    const inModule = <T>(path: string, compile: () => T): T => {
+      this.module = this.checked.modules.get(path) ?? module;
+      const compiled = compile();
+      this.module = module;
+      return compiled;
+    };
+    const { declaration } = symbol;
+    program.dataStores[this.symbolId(symbol)] = {
+      name: declaration.name.value,
+      module: this.moduleId(resolve(dirname(store.module), this.text(store.declaration.implementation))),
+      export: store.declaration.name.value,
+      parameters: Object.fromEntries(
+        [...store.parameters].map(([name, given]) => [name, inModule(given.module, () => this.expression(given.parameter.value, new Frame()))]),
+      ),
+      position: inModule(symbol.module, () => this.position(declaration.position)),
     };
   }
 
@@ -736,7 +758,7 @@ return target.value;
     let node = this.plain(expression, frame);
     const use = this.checked.types.unwrapped.get(expression);
     if (use !== undefined) {
-      node = { type: 'unwrap', value: node, ignored: use.ignored, position };
+      node = { type: 'unwrap', value: node, ignored: use.ignored, ...(use.unavailable && { unavailable: true }), position };
     }
     if (target === undefined) {
 return node;
@@ -862,6 +884,84 @@ return { type: 'value', value, position };
       }
       case 'rolePredicate':
         return { type: 'hasRole', role: expression.role.value, group: this.expression(expression.group, frame), position };
+      case 'pageOf':
+      case 'single': {
+        const { fieldName, id } = this.storedEntity(expression.entity);
+        const query = {
+          entity: id,
+          ...(expression.where !== undefined && { where: this.condition(expression.where, fieldName, frame) }),
+          orderBy: (expression.orderBy ?? []).map(({ field, direction }) => ({ field: fieldName(field.value), direction: direction ?? ('asc' as const) })),
+        };
+        return expression.type === 'single'
+          ? { type: 'single', ...query, position }
+          : {
+              type: 'pageOf',
+              ...query,
+              ...(expression.offset !== undefined && { offset: this.expression(expression.offset, frame) }),
+              size: this.expression(expression.size, frame),
+              position,
+            };
+      }
+      case 'create':
+        return {
+          type: 'create',
+          entity: this.reference(expression.entity),
+          fields: (expression.arguments ?? []).map((argument) => [
+            argument.name?.value ?? (argument.value.type === 'identifier' ? argument.value.value : ''),
+            this.expression(argument.value, frame),
+          ]),
+          ...(expression.data !== undefined && { data: this.expression(expression.data, frame) }),
+          position,
+        };
+      case 'update':
+        return {
+          type: 'update',
+          entity: this.entityOf(expression.target),
+          target: this.expression(expression.target, frame),
+          changes: expression.changes === undefined ? [] : this.members(expression.changes, frame, () => undefined),
+          position,
+        };
+      case 'deleteEntity':
+        return { type: 'deleteEntity', entity: this.entityOf(expression.target), target: this.expression(expression.target, frame), position };
+    }
+  }
+
+  /** The symbol ID of the entity that an expression's value is one of. */
+  private entityOf(expression: Expression): string {
+    let type = this.checked.types.types.get(expression);
+    if (type?.kind === 'result') {
+      type = type.value;
+    }
+    if (type?.kind !== 'entity') {
+      throw new Error(`The compiler couldn't work out an entity's type at ${this.where(expression.position)}.`);
+    }
+    return this.symbolId(type.symbol);
+  }
+
+  /** An entity named in a query, and how to find its model's name for a field, or its navigation field's own. */
+  private storedEntity(name: Name): { id: string; fieldName: (exposed: string) => string } {
+    const entity = this.checked.references.get(name)?.declaration;
+    const modelName = entity?.type === 'entity' ? entity.lines.find((line) => line.type === 'modelsBlock')?.models[0] : undefined;
+    const model = modelName === undefined ? undefined : this.checked.references.get(modelName)?.declaration;
+    const exposed =
+      entity?.type === 'entity' ? exposedFields(entity, model?.type === 'model' ? model.fields.map((field) => field.name.value) : []) : new Map<string, string>();
+    return { id: this.reference(name), fieldName: (field) => exposed.get(field) ?? field };
+  }
+
+  /** A `where` clause, as the conditions a data store is given (docs/adr/0050-data-stores.md#finding-entities). */
+  private condition(condition: Condition, fieldName: (exposed: string) => string, frame: Frame): CompiledCondition {
+    switch (condition.type) {
+      case 'conditionGroup':
+        return { op: condition.operator, of: condition.conditions.map((inner) => this.condition(inner, fieldName, frame)) };
+      case 'negatedCondition':
+        return { op: 'not', of: this.condition(condition.condition, fieldName, frame) };
+      case 'fieldEmpty':
+        return { op: 'empty', field: fieldName(condition.field.value) };
+      case 'fieldComparison': {
+        const field = fieldName(condition.field.value);
+        const value = this.expression(condition.value, frame);
+        return condition.operator === 'in' ? { op: 'in', field, values: value } : { op: condition.operator === '==' ? '=' : condition.operator, field, value };
+      }
     }
   }
 

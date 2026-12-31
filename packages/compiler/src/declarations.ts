@@ -1,6 +1,7 @@
 import type {
   ActionDeclaration,
   ConstDeclaration,
+  DataStoreDeclaration,
   EntityDeclaration,
   EnumDeclaration,
   ErrorDeclaration,
@@ -26,8 +27,11 @@ export const MAIN_NAMESPACE = '__main__';
 /** A declaration that types can name: an enum, a model, an entity or an error. */
 export type TypeDeclaration = EnumDeclaration | ModelDeclaration | EntityDeclaration | ErrorDeclaration;
 
+/** A declaration of somewhere that secrets or entities are kept (docs/adr/0049-secrets.md, 0050). */
+export type StoreDeclaration = SecretsStoreDeclaration | DataStoreDeclaration;
+
 /** A declaration that gives a top-level name its meaning. */
-export type NamedDeclaration = TypeDeclaration | ActionDeclaration | ConstDeclaration | SecretsStoreDeclaration | SecretDeclaration;
+export type NamedDeclaration = TypeDeclaration | ActionDeclaration | ConstDeclaration | StoreDeclaration | SecretDeclaration;
 
 /** A declaration a module can export, or a re-export (docs/adr/0006-imports.md). */
 export type ExportedDeclaration = NamedDeclaration | ReExport;
@@ -39,9 +43,9 @@ export interface NamespaceSymbols {
   types: Map<string, TypeDeclaration>;
   actions: Map<string, ActionDeclaration>;
   constants: Map<string, ConstDeclaration>;
-  /** Secrets and the stores they come from (docs/adr/0049-secrets.md). */
+  /** Secrets, and secrets stores and data stores, which share one set of names (docs/adr/0049-secrets.md, 0050). */
   secrets: Map<string, SecretDeclaration>;
-  stores: Map<string, SecretsStoreDeclaration>;
+  stores: Map<string, StoreDeclaration>;
 }
 
 /**
@@ -76,6 +80,7 @@ const KIND: Record<NamedDeclaration['type'], string> = {
   const: 'a constant',
   secret: 'a secret',
   secretsStore: 'a secrets store',
+  dataStore: 'a data store',
   enumDeclaration: 'an enum',
   model: 'a model',
   entity: 'an entity',
@@ -93,11 +98,11 @@ const line = (position: Position): string => `line ${String(position.start.line)
  * - two types with the same name in a namespace (docs/adr/0013-enums.md, 0023, 0027);
  * - two actions with the same name in a namespace;
  * - a constant with the same name as an action, a type or another constant (docs/adr/0034-top-level-constants.md);
- * - a secret with the same name as anything else, and two secrets stores with the same name (docs/adr/0049-secrets.md);
+ * - a secret with the same name as anything else, and two stores with the same name (docs/adr/0049-secrets.md, 0050);
  * - two exported symbols with the same name (docs/adr/0006-imports.md);
  * - inside a declaration: two parameters, model fields or error data fields with the same name,
  *   two enum members with the same name or value, two roles with the same name, and more than
- *   one `identity`, `membership`, `expose` or `hide` in an entity.
+ *   one `identity`, `membership`, `affinity`, `expose` or `hide` in an entity.
  */
 export function collectDeclarations(program: Program): CollectedDeclarations {
   const diagnostics: Diagnostic[] = [];
@@ -183,6 +188,10 @@ addExport(declaration.name, declaration);
         }
         break;
       case 'secretsStore':
+      case 'dataStore':
+        if (declaration.type === 'dataStore') {
+          checkUnique((declaration.parameters ?? []).map((parameter) => parameter.name), 'duplicate-parameter', 'a parameter', diagnostics);
+        }
         addStore(current, declaration, diagnostics);
         if (declaration.exported === true) {
           addExport(declaration.name, declaration);
@@ -270,11 +279,11 @@ function addSecret(namespace: NamespaceSymbols, declaration: SecretDeclaration, 
   namespace.secrets.set(name, declaration);
 }
 
-function addStore(namespace: NamespaceSymbols, declaration: SecretsStoreDeclaration, diagnostics: Diagnostic[]): void {
+function addStore(namespace: NamespaceSymbols, declaration: StoreDeclaration, diagnostics: Diagnostic[]): void {
   const name = declaration.name.value;
   const earlier = namespace.stores.get(name) ?? valueNamed(namespace, name);
   if (earlier !== undefined) {
-    diagnostics.push(clash(declaration.name, declaration, earlier, namespace, 'Each secrets store in a namespace needs its own name.'));
+    diagnostics.push(clash(declaration.name, declaration, earlier, namespace, 'Each store in a namespace needs its own name.'));
     return;
   }
   namespace.stores.set(name, declaration);
@@ -345,12 +354,13 @@ continue;
   }
 }
 
-/** Lines an entity can have at most one of (docs/adr/0010-security.md, 0022, 0032). */
+/** Lines an entity can have at most one of (docs/adr/0010-security.md, 0022, 0032, 0050). */
 const AT_MOST_ONE = {
   identityLine: 'an `identity` line',
   membershipLine: 'a `membership` line',
   exposeBlock: 'an `expose` block',
   hideBlock: 'a `hide` block',
+  affinityLine: 'an `affinity` line',
 } as const;
 
 function checkEntity(declaration: EntityDeclaration, diagnostics: Diagnostic[]): void {

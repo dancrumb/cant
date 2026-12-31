@@ -16,6 +16,8 @@ export interface CompiledProgram {
   constants: Record<SymbolId, Value>;
   /** Every secret the program's modules declare, which are read when it starts (docs/adr/0049-secrets.md). */
   secrets: Record<SymbolId, CompiledSecret>;
+  /** Every data store that an entity has an affinity with (docs/adr/0050-data-stores.md). */
+  dataStores: Record<SymbolId, CompiledDataStore>;
   relations: CompiledRelation[];
   permissions: CompiledPermissions[];
   /** The entry module's triggers, the only ones that take effect. */
@@ -23,7 +25,7 @@ export interface CompiledProgram {
 }
 
 /** The version of the compiled program's structure, which the interpreter checks. */
-export const COMPILED_FORMAT = 3;
+export const COMPILED_FORMAT = 4;
 
 /** The source of each module, kept apart from the compiled program (docs/adr/0039-compiled-programs.md). */
 export interface SourceMap {
@@ -60,6 +62,8 @@ export type CompiledTypeRef =
   | { kind: 'optional'; inner: CompiledTypeRef }
   /** `SECRET(T)` (docs/adr/0049-secrets.md). */
   | { kind: 'secret'; inner: CompiledTypeRef }
+  /** `PAGE(E)`, what `pageOf` gives (docs/adr/0051-storing-and-finding-entities.md). */
+  | { kind: 'page'; entity: SymbolId }
   /** An anonymous model's type, from an object value. */
   | { kind: 'object'; fields: Record<string, CompiledTypeRef> }
   /** `ERROR`, any error, on the right of `instanceOf`. */
@@ -104,6 +108,10 @@ export interface CompiledError {
 
 export interface CompiledEntity {
   kind: 'entity';
+  /** The entity's name, which its data store knows it by. */
+  name: string;
+  /** The data store that holds it. */
+  affinity?: SymbolId;
   model: SymbolId;
   /** The fields a program sees, by their names, each naming the model's field it holds. */
   exposed: Record<string, string>;
@@ -120,6 +128,8 @@ export interface CompiledNavigationField {
   inverse: string;
   /** An index into `relations`. */
   relation: number;
+  /** Whether this entity's stored contents hold the reference (docs/adr/0050-data-stores.md). */
+  held: boolean;
 }
 
 export interface CompiledRelationEnd {
@@ -152,6 +162,20 @@ export interface CompiledSecret {
     | { kind: 'native'; module: string; export: string }
     /** Provided by the interpreter, as `cant::Secrets#Environment` is. */
     | { kind: 'standard'; symbol: SymbolId };
+  position: SourcePosition;
+}
+
+// ----- Data stores -----
+
+/** A data store's implementation and parameters (docs/adr/0050-data-stores.md). */
+export interface CompiledDataStore {
+  /** The name it is declared with. */
+  name: string;
+  /** A native module's path, relative to the program's root, and the implementation it exports. */
+  module: string;
+  export: string;
+  /** Constant expressions, which can also reveal a secret. A secret is only ever a reference. */
+  parameters: Record<string, CompiledExpression>;
   position: SourcePosition;
 }
 
@@ -206,6 +230,19 @@ interface At {
   position: SourcePosition;
 }
 
+/** A condition in a query, as a data store is given it, but with expressions for its values. Fields have the model's names. */
+export type CompiledCondition =
+  | { op: 'and' | 'or'; of: CompiledCondition[] }
+  | { op: 'not'; of: CompiledCondition }
+  | { op: '=' | '!=' | '<' | '<=' | '>' | '>='; field: string; value: CompiledExpression }
+  | { op: 'in'; field: string; values: CompiledExpression }
+  | { op: 'empty'; field: string };
+
+export interface CompiledOrder {
+  field: string;
+  direction: 'asc' | 'desc';
+}
+
 /** An argument left out of a call, so the parameter's default is used, or it is left empty. */
 export interface OmittedArgument {
   type: 'omitted';
@@ -236,9 +273,11 @@ export type CompiledExpression = At &
     /** Use the value of a result that may hold an error, panicking if it does. */
     /**
      * Use a result that may hold an error. If it does, the action ends with the error, or, when it
-     * is `ignored`, the program panics (docs/adr/0023-error-handling.md).
+     * is `ignored`, the program panics (docs/adr/0023-error-handling.md). In a model field's
+     * default, `unavailable` means that the error makes the default unavailable
+     * (docs/adr/0027-object-shapes.md).
      */
-    | { type: 'unwrap'; value: CompiledExpression; ignored: boolean }
+    | { type: 'unwrap'; value: CompiledExpression; ignored: boolean; unavailable?: true }
     | { type: 'member'; object: CompiledExpression; name: string }
     | { type: 'index'; object: CompiledExpression; index: CompiledExpression }
     | { type: 'call'; action: SymbolId; arguments: (CompiledExpression | OmittedArgument)[] }
@@ -251,6 +290,20 @@ export type CompiledExpression = At &
     /** `@subject is <entity>`, `@subject is @anonymous` or `@subject is @defined`. */
     | { type: 'is'; target: { entity: SymbolId } | { builtIn: 'anonymous' | 'defined' } }
     | { type: 'hasRole'; role: string; group: CompiledExpression }
+    /** The operations on stored entities (docs/adr/0051-storing-and-finding-entities.md). */
+    | {
+        type: 'pageOf';
+        entity: SymbolId;
+        where?: CompiledCondition;
+        orderBy: CompiledOrder[];
+        offset?: CompiledExpression;
+        size: CompiledExpression;
+      }
+    | { type: 'single'; entity: SymbolId; where?: CompiledCondition; orderBy: CompiledOrder[] }
+    /** Fields by the model's names, and navigation fields by theirs. `data` is a value of the model. */
+    | { type: 'create'; entity: SymbolId; fields: [string, CompiledExpression][]; data?: CompiledExpression }
+    | { type: 'update'; entity: SymbolId; target: CompiledExpression; changes: [string, CompiledExpression][] }
+    | { type: 'deleteEntity'; entity: SymbolId; target: CompiledExpression }
   );
 
 /** Where an assignment or `delete` puts its value: a member or an element. */

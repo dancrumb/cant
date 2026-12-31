@@ -23,8 +23,9 @@ export interface ConstantsInput extends LoadedProgram {
 /**
  * The checks that need to know which expressions are constant, or that span declarations:
  *
- * - a constant's value, and every trigger source parameter, must be a constant expression
- *   (docs/adr/0023-error-handling.md, 0025, 0034);
+ * - a constant's value, and every parameter of a trigger source or a data store, must be a constant
+ *   expression (docs/adr/0023-error-handling.md, 0025, 0034), though a data store's can also
+ *   `reveal` a secret (docs/adr/0050-data-stores.md);
  * - a model that is one of an entity's models can't hold entities
  *   (docs/adr/0027-object-shapes.md, 0035);
  * - defaults can't depend on each other in a cycle (docs/adr/0020-action-parameters.md, 0027);
@@ -62,7 +63,9 @@ reportPanic(declaration.value);
         }
         case 'trigger': {
           for (const parameter of declaration.parameters ?? []) {
-            const offending = constants.offending(parameter.value, declaration.source.value === 'TestCase' && parameter.name.value === 'subject');
+            const offending = constants.offending(parameter.value, {
+              testSubject: declaration.source.value === 'TestCase' && parameter.name.value === 'subject',
+            });
             if (offending !== undefined) {
 report(notConstant(offending, `The source parameter ${parameter.name.value}`));
 } else {
@@ -90,6 +93,16 @@ testNames.set(text, { file: module.path, position: name.position });
           }
           break;
         }
+        case 'dataStore':
+          for (const parameter of declaration.parameters ?? []) {
+            const offending = constants.offending(parameter.value, { secrets: true });
+            if (offending === undefined) {
+              reportPanic(parameter.value);
+            } else {
+              report(notConstant(offending, `The parameter ${parameter.name.value}`));
+            }
+          }
+          break;
         case 'action':
           checkDefaultCycles(declaration.parameters, 'parameter', program.locals, report);
           break;
@@ -145,9 +158,10 @@ class Constants {
   /**
    * The part of an expression that stops it being a constant expression, or `undefined` if it is
    * one (docs/adr/0023-error-handling.md). In a test case's `subject`, the `@entity` member names
-   * a type, so it is left out.
+   * a type, so it is left out. In a data store's parameters, a secret can be used: the type checker
+   * reports one that isn't revealed.
    */
-  offending(expression: Expression, testSubject = false): Expression | undefined {
+  offending(expression: Expression, { testSubject = false, secrets = false }: { testSubject?: boolean; secrets?: boolean } = {}): Expression | undefined {
     switch (expression.type) {
       case 'number':
       case 'boolean':
@@ -160,7 +174,7 @@ class Constants {
       case 'string':
         for (const part of expression.parts) {
           if (part.type === 'interpolation') {
-            const offending = this.offending(part.expression);
+            const offending = this.offending(part.expression, { secrets });
             if (offending !== undefined) {
 return offending;
 }
@@ -172,7 +186,7 @@ return offending;
           if (testSubject && item.name.type === 'builtIn') {
 continue;
 }
-          const offending = this.offending(item.value);
+          const offending = this.offending(item.value, { secrets });
           if (offending !== undefined) {
 return offending;
 }
@@ -183,7 +197,7 @@ return offending;
         // A name a constant expression uses must be a top-level constant. Its own value is
         // checked where it is declared, so it isn't reported again here.
         const symbol = this.references.get(expression);
-        return symbol === undefined || symbol.kind === 'const' ? undefined : expression;
+        return symbol === undefined || symbol.kind === 'const' || (secrets && symbol.kind === 'secret') ? undefined : expression;
       }
       case 'member':
         // An enum value, as in `Status.Open`, or a member of a constant object.
@@ -193,21 +207,26 @@ return offending;
         ) {
           return undefined;
         }
-        return this.offending(expression.object);
+        return this.offending(expression.object, { secrets });
       case 'index':
-        return this.offending(expression.object) ?? this.offending(expression.index);
+        return this.offending(expression.object, { secrets }) ?? this.offending(expression.index, { secrets });
       case 'unary':
-        return this.offending(expression.argument);
+        return this.offending(expression.argument, { secrets });
       case 'binary':
-        return this.offending(expression.left) ?? this.offending(expression.right);
+        return this.offending(expression.left, { secrets }) ?? this.offending(expression.right, { secrets });
       case 'instanceOf':
-        return this.offending(expression.value);
+        return this.offending(expression.value, { secrets });
       case 'call':
       case 'array':
       case 'set':
       case 'canPredicate':
       case 'rolePredicate':
       case 'isPredicate':
+      case 'pageOf':
+      case 'single':
+      case 'create':
+      case 'update':
+      case 'deleteEntity':
         return expression;
     }
   }
@@ -324,6 +343,8 @@ return undefined;
   seen.add(model);
   const holds = (type: TypeRef): boolean => {
     switch (type.type) {
+      case 'pageType':
+        return true;
       case 'arrayType':
       case 'setType':
         return holds(type.elementType);

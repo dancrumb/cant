@@ -81,3 +81,38 @@ test('colours names by what they are', () => {
 test('still colours a document with a syntax error, with every name a variable', () => {
   assert.deepEqual(names('action Greet(', '// note'), ['Greet:variable', '// note:comment']);
 });
+
+test('colours data stores, and the fields that a query names', () => {
+  assert.deepEqual(
+    names(
+      'dataStore Main from "./store.js"',
+      'model UserRecord',
+      '    email: TEXT',
+      'entity User',
+      '    affinity Main',
+      '    models',
+      '        UserRecord',
+      '    expose',
+      '        @all',
+      'action All(email: TEXT): PAGE(User)',
+      '    body',
+      '        return pageOf User where email == email orderBy email size 5',
+    ),
+    [
+      'Main:variable+declaration+readonly',
+      'UserRecord:type+declaration',
+      'email:property+declaration',
+      'User:class+declaration',
+      'Main:variable+readonly',
+      'UserRecord:type',
+      '@all:variable+readonly+defaultLibrary',
+      'All:function+declaration',
+      'email:parameter+declaration',
+      'User:class',
+      'User:class',
+      'email:property',
+      'email:parameter',
+      'email:property',
+    ],
+  );
+});

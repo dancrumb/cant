@@ -57,6 +57,7 @@ return { kind: 'local', binding };
     case 'errorDeclaration':
     case 'secretsStore':
     case 'secret':
+    case 'dataStore':
       if (declaration.name === node) {
 return { kind: 'symbol', symbol: symbolOf(module.path, declaration) };
 }

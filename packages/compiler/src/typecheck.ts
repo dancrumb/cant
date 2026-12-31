@@ -1,24 +1,34 @@
 import type {
   ActionDeclaration,
   Argument,
+  Cardinality,
+  Condition,
   ConstDeclaration,
+  CreateExpression,
+  DataExpression,
   EntityDeclaration,
   ErrorDeclaration,
   Expression,
   Field,
+  FieldComparison,
   Identifier,
   ModelDeclaration,
   Name,
   NamedValue,
+  ObjectItem,
+  PageQuery,
+  SingleQuery,
   Statement,
   TriggerDeclaration,
+  UpdateExpression,
   Value,
 } from "@dancrumb/cant-shared";
 import type { Position } from "unist";
 import type { Locals } from "./bodies.ts";
 import { error, type Diagnostic } from "./diagnostic.ts";
 import { ConstantValues } from "./evaluate.ts";
-import type { NavigationField } from "./entities.ts";
+import { hasAffinity } from "./dataStores.ts";
+import { exposedFields, isSingle, type NavigationField } from "./entities.ts";
 import type { LoadedProgram, Module, ModuleSymbol } from "./modules.ts";
 import type { References } from "./resolve.ts";
 import {
@@ -46,6 +56,7 @@ import {
   VOID,
   type Assignable,
   type AssignOptions,
+  type EntityType,
   type EnumValue,
   type ModelFields,
   type Type,
@@ -129,12 +140,21 @@ interface HeldResult {
  * - error handling (docs/adr/0023-error-handling.md): `raises` clauses, results that are never
  *   handled, unchecked results used whose errors are neither listed nor ignored, errors raised or
  *   passed that the action doesn't declare, `raise` data, errors from `/` and `%` and from statements, and the types of
- *   `@result` and `@error`.
+ *   `@result` and `@error`;
+ * - operations on stored entities (docs/adr/0051-storing-and-finding-entities.md): the fields
+ *   they name, the values given for them, and the errors they can give.
  */
 /**
  * What the type checker found about expressions, which the compiler needs to make the runtime
  * behaviour that depends on types explicit (docs/adr/0039-compiled-programs.md).
  */
+/** How a result is used unchecked. */
+export interface Use {
+  ignored: boolean;
+  /** Whether an error means that a model field's default can't be worked out (docs/adr/0027-object-shapes.md). */
+  unavailable?: true;
+}
+
 export interface TypeRecord {
   /** Each expression's type, without using a result it may give. */
   types: Map<Expression, Type>;
@@ -144,7 +164,7 @@ export interface TypeRecord {
    * The expressions whose result is used unchecked. If it holds an error, that ends the action
    * with the error, or panics if it is ignored.
    */
-  unwrapped: Map<Expression, { ignored: boolean }>;
+  unwrapped: Map<Expression, Use>;
   /** The errors that a call on its own line ends the action with, if it gives one. */
   deferred: Map<Expression, readonly ModuleSymbol[] | "all">;
   /** The fields of named models, as the type checker reads them. */
@@ -157,10 +177,18 @@ export function checkTypes(program: ResolvedProgram): {
 } {
   const diagnostics: Diagnostic[] = [];
   const shared = new SharedTypes(program);
-  for (const module of program.modules.values()) {
-    new TypeChecker(module, program, shared, (diagnostic) => {
-      diagnostics.push({ ...diagnostic, file: module.path });
-    }).run();
+  const checkers = [...program.modules.values()].map(
+    (module) =>
+      new TypeChecker(module, program, shared, (diagnostic) => {
+        diagnostics.push({ ...diagnostic, file: module.path });
+      }),
+  );
+  // Defaults first, since whether a `create` can fail depends on whether its model's defaults can.
+  for (const checker of checkers) {
+    checker.runDefaults();
+  }
+  for (const checker of checkers) {
+    checker.run();
   }
   return {
     diagnostics,
@@ -181,7 +209,7 @@ class SharedTypes {
   readonly working = new Set<ConstDeclaration>();
   readonly types = new Map<Expression, Type>();
   readonly expected = new Map<Expression, Type>();
-  readonly unwrapped = new Map<Expression, { ignored: boolean }>();
+  readonly unwrapped = new Map<Expression, Use>();
   readonly deferred = new Map<
     Expression,
     readonly ModuleSymbol[] | "all"
@@ -277,37 +305,13 @@ class SharedTypes {
         ? new Map<string, { type: Type; required: boolean }>()
         : this.modelFields(model);
     const exposed = new Map<string, Type>();
-    const expose = entity.lines
-      .filter((line) => line.type === "exposeBlock")
-      .flatMap((line) => line.items);
-    const hidden = new Set(
-      entity.lines
-        .filter((line) => line.type === "hideBlock")
-        .flatMap((line) =>
-          line.items.flatMap((item) =>
-            item.type === "identifier" ? [item.value] : [],
-          ),
-        ),
-    );
-    if (expose.some((item) => item.type === "builtIn")) {
-      for (const [name, field] of modelFields) {
-        if (!hidden.has(name)) {
-          exposed.set(name, field.type);
-        }
+    for (const [name, field] of exposedFields(entity, [
+      ...modelFields.keys(),
+    ])) {
+      const type = modelFields.get(field)?.type;
+      if (type !== undefined) {
+        exposed.set(name, type);
       }
-    }
-    for (const item of expose) {
-      if (item.type === "builtIn") {
-        continue;
-      }
-      const field = modelFields.get(item.field.value);
-      if (field === undefined) {
-        continue;
-      }
-      if (item.as !== undefined) {
-        exposed.delete(item.field.value);
-      }
-      exposed.set(item.as?.value ?? item.field.value, field.type);
     }
     for (const [name, navigation] of this.navigationOf(symbol)) {
       const far = typeOfSymbol(navigation.far);
@@ -329,6 +333,55 @@ class SharedTypes {
     return (
       this.program.navigation.get(symbolKey(symbol)) ??
       new Map<string, NavigationField>()
+    );
+  }
+
+  /**
+   * Whether working out the defaults of the fields that aren't given can fail, because one uses
+   * a result that may hold an error without ignoring it (docs/adr/0027-object-shapes.md).
+   */
+  defaultsCanFail(
+    model: ModelDeclaration,
+    given: ReadonlySet<string>,
+    seen: ReadonlySet<ModelDeclaration> = new Set(),
+  ): boolean {
+    const inside = new Set([...seen, model]);
+    const fails = (node: unknown): boolean => {
+      if (typeof node !== "object" || node === null) {
+        return false;
+      }
+      if (this.unwrapped.get(node as Expression)?.unavailable === true) {
+        return true;
+      }
+      // An object given for a model is made with that model's own defaults.
+      const type = this.expected.get(node as Expression);
+      const { items } = node as { items?: ObjectItem[] };
+      if (
+        items !== undefined &&
+        type?.kind === "model" &&
+        !seen.has(type.declaration) &&
+        this.defaultsCanFail(
+          type.declaration,
+          new Set(
+            items.flatMap(({ name }) =>
+              name.type === "builtIn"
+                ? []
+                : [name.type === "string" ? textOf(name) : name.value],
+            ),
+          ),
+          inside,
+        )
+      ) {
+        return true;
+      }
+      return Object.entries(node).some(
+        ([key, value]) =>
+          key !== "position" &&
+          (Array.isArray(value) ? value.some(fails) : fails(value)),
+      );
+    };
+    return model.fields.some(
+      (field) => !given.has(field.name.value) && fails(field.defaultValue),
     );
   }
 
@@ -359,6 +412,9 @@ class TypeChecker {
   private readonly locals: Locals;
   private readonly shared: SharedTypes;
   private readonly report: (diagnostic: Diagnostic) => void;
+  /** What `runDefaults` found in each model and error, until `run` reports it. */
+  private readonly defaultProblems = new Map<object, Diagnostic[]>();
+  private collecting: Diagnostic[] | undefined;
   /** The declared type of each local: parameters, assigned identifiers, loop variables and fields. */
   private readonly bindings = new Map<Identifier, Type>();
   /** The `NUMBER` value of each local the compiler knows, for constant divisors (docs/adr/0023-error-handling.md). */
@@ -370,6 +426,8 @@ class TypeChecker {
    * field's default, which have no `raises` clause (docs/adr/0023-error-handling.md).
    */
   private lenient = false;
+  /** Whether a model field's default is being checked. */
+  private inDefault = false;
   /** The action being checked, for its return type and `raises` clause. */
   private action: ActionDeclaration | undefined;
   /** The trigger being checked, for `@result` and `@error`. */
@@ -385,11 +443,36 @@ class TypeChecker {
     this.references = program.references;
     this.locals = program.locals;
     this.shared = shared;
-    this.report = report;
+    this.report = (diagnostic) => {
+      if (this.collecting === undefined) {
+        report(diagnostic);
+      } else {
+        this.collecting.push(diagnostic);
+      }
+    };
   }
 
   private assignable(from: Type, to: Type, options?: AssignOptions): boolean {
     return this.shared.assignable(from, to, options);
+  }
+
+  /** Check the defaults of the fields of models, and of errors' data. `run` reports their problems, in order. */
+  runDefaults(): void {
+    for (const declaration of this.module.program?.children ?? []) {
+      const fields =
+        declaration.type === "model"
+          ? declaration.fields
+          : declaration.type === "errorDeclaration"
+            ? declaration.data
+            : undefined;
+      if (Array.isArray(fields)) {
+        const found: Diagnostic[] = [];
+        this.defaultProblems.set(declaration, found);
+        this.collecting = found;
+        this.checkFields(fields);
+        this.collecting = undefined;
+      }
+    }
   }
 
   run(): void {
@@ -402,11 +485,12 @@ class TypeChecker {
           this.constantType(declaration);
           break;
         case "model":
-          this.checkFields(declaration.fields);
-          break;
         case "errorDeclaration":
-          if (Array.isArray(declaration.data)) {
-            this.checkFields(declaration.data);
+          this.defaultProblems.get(declaration)?.forEach(this.report);
+          break;
+        case "dataStore":
+          for (const parameter of declaration.parameters ?? []) {
+            this.checkStoreParameter(parameter);
           }
           break;
         case "trigger":
@@ -462,6 +546,22 @@ class TypeChecker {
     }
     this.reportUnhandled();
     this.action = undefined;
+  }
+
+  /** A data store's parameter can reveal a secret, but not pass one on as it is (docs/adr/0050-data-stores.md). */
+  private checkStoreParameter({ name, value }: NamedValue): void {
+    const { type } = this.value(value, NO_FACTS);
+    if (type.kind === "optional") {
+      this.uncheckedOptional(type, value.position);
+    } else if (isSecret(type)) {
+      this.report(
+        error(
+          "exposed-secret",
+          `A data store is given a secret's value, so ${name.value} must \`reveal\` it.`,
+          value.position,
+        ),
+      );
+    }
   }
 
   /** An error can be listed once, and a native action can't list `@all` (docs/adr/0023-error-handling.md, 0036). */
@@ -547,6 +647,7 @@ class TypeChecker {
       this.bindings.set(field.name, fieldType(field, this.references));
     }
     this.lenient = true;
+    this.inDefault = true;
     for (const field of fields) {
       if (field.defaultValue === undefined) {
         continue;
@@ -560,6 +661,7 @@ class TypeChecker {
       );
     }
     this.lenient = false;
+    this.inDefault = false;
   }
 
   /** A constant's type: the one it declares, or its value's (docs/adr/0034-top-level-constants.md). */
@@ -580,10 +682,11 @@ class TypeChecker {
     }
     this.shared.working.add(constant);
     // A constant can be reached from the body that uses it, whose `raises` clause doesn't cover it.
-    const { action, ignoring, lenient } = this;
+    const { action, ignoring, lenient, inDefault } = this;
     this.action = undefined;
     this.ignoring = false;
     this.lenient = false;
+    this.inDefault = false;
     let type: Type;
     if (constant.valueType === undefined) {
       type = this.value(constant.value, NO_FACTS).type;
@@ -601,6 +704,7 @@ class TypeChecker {
     this.action = action;
     this.ignoring = ignoring;
     this.lenient = lenient;
+    this.inDefault = inDefault;
     this.shared.working.delete(constant);
     this.shared.constants.set(constant, type);
     return type;
@@ -932,6 +1036,13 @@ class TypeChecker {
     }
     if (expression.type !== "identifier") {
       const listed = this.listedErrors();
+      if (
+        expression.type === "create" ||
+        expression.type === "update" ||
+        expression.type === "deleteEntity"
+      ) {
+        this.requireHandled(expression, type.errors);
+      }
       const defers =
         listed === "all" || type.anyError
           ? listed
@@ -983,6 +1094,7 @@ class TypeChecker {
     }
     // A member or element: the value must fit what it holds, and can't be an unchecked optional.
     const slot = this.value(target, facts).type;
+    this.rejectPage(target);
     const expected = slot.kind === "optional" ? slot.inner : slot;
     this.expectValue(value, expected, facts, "The value", false);
     this.statementErrors(target, facts, ignored, "assign");
@@ -992,10 +1104,14 @@ class TypeChecker {
   private delete(target: Expression, facts: Facts, ignored: boolean): void {
     if (target.type !== "member") {
       this.value(target, facts);
+      this.rejectPage(target);
       this.statementErrors(target, facts, ignored, "delete");
       return;
     }
     const object = this.value(target.object, facts).type;
+    if (this.rejectPage(target)) {
+      return;
+    }
     const field = this.memberOf(
       object,
       target.property,
@@ -1032,6 +1148,30 @@ class TypeChecker {
       }
     }
     this.statementErrors(target, facts, ignored, "delete");
+  }
+
+  /** A page is only made by `pageOf`, so its fields can't be changed (docs/adr/0051-storing-and-finding-entities.md). */
+  private rejectPage(target: Expression): boolean {
+    if (
+      target.type !== "member" ||
+      this.usedType(target.object)?.kind !== "page"
+    ) {
+      return false;
+    }
+    this.report(
+      error(
+        "page-field",
+        "A page's fields can't be changed. Pages are only made by `pageOf`.",
+        target.property.position,
+      ),
+    );
+    return true;
+  }
+
+  /** The type of an expression that has been checked, once any result it gives is used. */
+  private usedType(expression: Expression): Type | undefined {
+    const type = this.shared.types.get(expression);
+    return type?.kind === "result" ? type.value : type;
   }
 
   /**
@@ -1081,11 +1221,16 @@ class TypeChecker {
         }
       }
     }
-    if (target.type === "member" && kind === "assign") {
-      const object = this.peek(target.object, facts);
+    if (target.type === "member") {
+      const object = this.usedType(target.object);
+      const navigation =
+        object?.kind === "entity"
+          ? this.shared.navigationOf(object.symbol).get(target.property.value)
+          : undefined;
+      // Clearing a relationship only breaks one if the far end needs to have this entity.
       if (
-        object.kind === "entity" &&
-        this.shared.navigationOf(object.symbol).has(target.property.value)
+        navigation !== undefined &&
+        (kind === "assign" || needsOne(navigation.nearCardinality))
       ) {
         this.requireRaised(
           "CardinalityViolation",
@@ -1520,7 +1665,10 @@ class TypeChecker {
       return typed;
     }
     const ignored = this.ignoring || typed.type.ignored === true;
-    this.shared.unwrapped.set(expression, { ignored: ignored || this.lenient });
+    this.shared.unwrapped.set(expression, {
+      ignored: ignored || this.lenient,
+      ...(this.inDefault && !ignored && { unavailable: true }),
+    });
     if (this.ignoring) {
       this.ignoredUses += 1;
     }
@@ -1684,7 +1832,567 @@ class TypeChecker {
         return { type: BOOLEAN };
       case "isPredicate":
         return { type: BOOLEAN };
+      case "pageOf":
+      case "single":
+      case "create":
+      case "update":
+      case "deleteEntity":
+        return { type: this.dataOperation(expression, facts) };
     }
+  }
+
+  // ----- Stored entities: docs/adr/0051-storing-and-finding-entities.md -----
+
+  /** The type of an operation on stored entities: its value, or one of the errors it can give. */
+  private dataOperation(expression: DataExpression, facts: Facts): Type {
+    switch (expression.type) {
+      case "pageOf":
+      case "single":
+        return this.query(expression, facts);
+      case "create":
+        return this.create(expression, facts);
+      case "update":
+        return this.update(expression, facts);
+      case "deleteEntity": {
+        const entity = this.stored(
+          this.value(expression.target, facts).type,
+          expression.target.position,
+          "delete",
+        );
+        if (entity === undefined) {
+          return UNCHECKED;
+        }
+        // An entity at the far end could be required to have this one.
+        const required = [
+          ...this.shared.navigationOf(entity.symbol).values(),
+        ].some(({ nearCardinality }) => needsOne(nearCardinality));
+        return result(
+          VOID,
+          required ? [builtInError("CardinalityViolation")] : [],
+        );
+      }
+    }
+  }
+
+  /** Check that a value is an entity that is stored somewhere (docs/adr/0050-data-stores.md). */
+  private stored(
+    type: Type,
+    position: Position,
+    keyword: string,
+  ): EntityType | undefined {
+    if (type.kind === "unchecked") {
+      return undefined;
+    }
+    if (type.kind === "optional") {
+      this.uncheckedOptional(type, position);
+      return undefined;
+    }
+    if (type.kind !== "entity") {
+      this.report(
+        error(
+          "not-entity",
+          type.kind === "subject"
+            ? `\`${keyword}\` needs an entity. Narrow @subject to one with \`@subject is\` first.`
+            : `\`${keyword}\` needs an entity, but this is ${describe(type)}.`,
+          position,
+        ),
+      );
+      return undefined;
+    }
+    if (!hasAffinity(type.declaration)) {
+      this.report(
+        error(
+          "no-affinity",
+          `${type.symbol.name} isn't stored anywhere, so \`${keyword}\` can't be used with it. Give it an \`affinity\` with a data store.`,
+          position,
+        ),
+      );
+    }
+    return type;
+  }
+
+  private query(expression: PageQuery | SingleQuery, facts: Facts): Type {
+    const entity = this.stored(
+      typeOfSymbol(this.references.get(expression.entity)),
+      expression.entity.position,
+      expression.type,
+    );
+    if (expression.where !== undefined) {
+      this.where(expression.where, entity, facts);
+    }
+    for (const { field } of expression.orderBy ?? []) {
+      const type =
+        entity === undefined ? undefined : this.queriedField(entity, field);
+      if (type !== undefined && !sortable(type)) {
+        this.report(
+          error(
+            "type-mismatch",
+            `${field.value} is ${describe(type)}, which can't be ordered. NUMBER, DATE_TIME, DURATION and TEXT can, and enums of TEXT or NUMBER.`,
+            field.position,
+          ),
+        );
+      }
+    }
+    if (expression.type === "single") {
+      return entity === undefined
+        ? UNCHECKED
+        : result(entity, [builtInError("NotFound")]);
+    }
+    if (expression.offset !== undefined) {
+      this.wholeNumber(expression.offset, 0, facts, "offset");
+    }
+    this.wholeNumber(expression.size, 1, facts, "size");
+    return entity === undefined ? UNCHECKED : { kind: "page", entity };
+  }
+
+  /** `offset` and `size` are whole numbers of at least `least`, which is checked now if they are constant. */
+  private wholeNumber(
+    expression: Expression,
+    least: number,
+    facts: Facts,
+    clause: string,
+  ): void {
+    this.expectValue(expression, NUMBER, facts, `\`${clause}\``, false);
+    const value = this.constantNumber(expression);
+    if (value !== undefined && (!Number.isInteger(value) || value < least)) {
+      this.report(
+        error(
+          "invalid-page",
+          `\`${clause}\` must be a whole number of at least ${String(least)}, but this is ${String(value)}.`,
+          expression.position,
+        ),
+      );
+    }
+  }
+
+  /**
+   * The type of a field in a `where` or `orderBy` clause, without `?`, by the name its entity
+   * exposes it under. A navigation field can be used only if the entity holds the reference.
+   */
+  private queriedField(entity: EntityType, field: Identifier): Type | undefined {
+    const type = this.shared
+      .entityFields(entity.symbol, entity.declaration)
+      .get(field.value);
+    if (type === undefined) {
+      this.report(
+        error(
+          "unknown-field",
+          `${entity.symbol.name}, as exposed, has no field called ${field.value}.`,
+          field.position,
+        ),
+      );
+      return undefined;
+    }
+    const navigation = this.shared
+      .navigationOf(entity.symbol)
+      .get(field.value);
+    if (navigation !== undefined && !navigation.held) {
+      this.report(
+        error(
+          "reference-not-held",
+          `${entity.symbol.name}'s stored contents don't have ${field.value}, since the link is held by ${navigation.far.name}. Find the ${navigation.far.name} instead.`,
+          field.position,
+        ),
+      );
+      return undefined;
+    }
+    return type.kind === "optional" ? type.inner : type;
+  }
+
+  /** Check a `where` clause: a field on the left of each comparison, and an ordinary expression on its right. */
+  private where(
+    condition: Condition,
+    entity: EntityType | undefined,
+    facts: Facts,
+  ): void {
+    switch (condition.type) {
+      case "conditionGroup":
+        for (const inner of condition.conditions) {
+          this.where(inner, entity, facts);
+        }
+        return;
+      case "negatedCondition":
+        this.where(condition.condition, entity, facts);
+        return;
+      case "fieldEmpty": {
+        const name = condition.field.value;
+        if (
+          entity === undefined ||
+          this.queriedField(entity, condition.field) === undefined
+        ) {
+          return;
+        }
+        const type = this.shared
+          .entityFields(entity.symbol, entity.declaration)
+          .get(name);
+        if (type?.kind !== "optional" && type?.kind !== "unchecked") {
+          this.report(
+            error(
+              "not-optional",
+              `\`isEmpty\` only applies to an optional field, but ${name} always has a value.`,
+              condition.field.position,
+            ),
+          );
+        }
+        return;
+      }
+      case "fieldComparison": {
+        const field =
+          entity === undefined
+            ? undefined
+            : this.queriedField(entity, condition.field);
+        const value = this.value(condition.value, facts).type;
+        if (value.kind === "optional") {
+          this.uncheckedOptional(value, condition.value.position);
+          return;
+        }
+        if (isSecret(value)) {
+          this.report(
+            error(
+              "exposed-secret",
+              "A SECRET can't be compared with a field. `reveal` it first.",
+              condition.value.position,
+            ),
+          );
+          return;
+        }
+        if (
+          field !== undefined &&
+          field.kind !== "unchecked" &&
+          value.kind !== "unchecked"
+        ) {
+          this.fieldComparison(condition, field, value);
+        }
+      }
+    }
+  }
+
+  private fieldComparison(
+    condition: FieldComparison,
+    field: Type,
+    value: Type,
+  ): void {
+    const { operator } = condition;
+    const name = condition.field.value;
+    const mismatch = (message: string, position: Position): void => {
+      this.report(error("type-mismatch", message, position));
+    };
+    if (field.kind !== "base" && field.kind !== "enum" && field.kind !== "entity") {
+      mismatch(
+        `${name} is ${describe(field)}, which a data store can't compare. It can only be tested with \`isEmpty\`, if it is optional.`,
+        condition.field.position,
+      );
+      return;
+    }
+    if (operator === "in") {
+      if (value.kind !== "array" && value.kind !== "set") {
+        mismatch(
+          `\`in\` needs an array or a set of values for ${name}, but this is ${describe(value)}.`,
+          condition.value.position,
+        );
+        return;
+      }
+      if (
+        value.element.kind !== "nothing" &&
+        !this.matchesField(field, value.element)
+      ) {
+        mismatch(
+          `${name} is ${describe(field)}, so it can't be in ${describe(value)}.`,
+          condition.value.position,
+        );
+      }
+      return;
+    }
+    if (operator !== "==" && operator !== "!=" && !sortable(field)) {
+      mismatch(
+        `${name} is ${describe(field)}, which can't be ordered. NUMBER, DATE_TIME, DURATION and TEXT can, and enums of TEXT or NUMBER.`,
+        condition.field.position,
+      );
+      return;
+    }
+    if (!this.matchesField(field, value)) {
+      mismatch(
+        value.kind === "subject"
+          ? `${name} is ${describe(field)}, but this is @subject. Narrow it with \`@subject is\` first.`
+          : `${name} is ${describe(field)}, so it can't be compared with ${describe(value)}.`,
+        condition.value.position,
+      );
+    }
+  }
+
+  /** Whether a value can be compared with a field. A store can't compare an UNKNOWN, so it has to be narrowed. */
+  private matchesField(field: Type, value: Type): boolean {
+    return value.kind !== "unknown" && this.comparable(field, value);
+  }
+
+  /** The type of each field of an entity's model, by the model's names, and of each navigation field. */
+  private givenFields(entity: EntityType): ReadonlyMap<string, Type> {
+    const model = this.shared.modelOf(entity.declaration);
+    const fields = new Map<string, Type>();
+    if (model !== undefined) {
+      for (const [name, { type }] of this.shared.modelFields(model)) {
+        fields.set(name, type.kind === "optional" ? type.inner : type);
+      }
+    }
+    const exposed = this.shared.entityFields(entity.symbol, entity.declaration);
+    for (const name of this.shared.navigationOf(entity.symbol).keys()) {
+      const type = exposed.get(name) ?? UNCHECKED;
+      fields.set(name, type.kind === "optional" ? type.inner : type);
+    }
+    return fields;
+  }
+
+  /** Check a value given for one of an entity's fields, which can be converted to an enum. */
+  private givenField(
+    value: Expression,
+    type: Type,
+    name: string,
+    facts: Facts,
+  ): void {
+    const typed = this.expectValue(
+      value,
+      type,
+      facts,
+      `The value for ${name}`,
+      true,
+    );
+    if (
+      type.kind === "enum" &&
+      typed.type.kind === "base" &&
+      typed.literal === undefined
+    ) {
+      if (this.ignoring) {
+        this.ignoredUses += 1;
+      }
+      this.requireRaised(
+        "InvalidEnumValue",
+        value.position,
+        this.ignoring,
+        `giving a ${typed.type.name} as ${describe(type)}`,
+      );
+    }
+  }
+
+  private create(expression: CreateExpression, facts: Facts): Type {
+    const entity = this.stored(
+      typeOfSymbol(this.references.get(expression.entity)),
+      expression.entity.position,
+      "create",
+    );
+    const args = expression.arguments ?? [];
+    if (entity === undefined) {
+      for (const argument of args) {
+        this.value(argument.value, facts);
+      }
+      if (expression.data !== undefined) {
+        this.value(expression.data, facts);
+      }
+      return UNCHECKED;
+    }
+    const owner = entity.symbol.name;
+    const fields = this.givenFields(entity);
+    const navigation = this.shared.navigationOf(entity.symbol);
+    const given = new Set<string>();
+    for (const argument of args) {
+      const name =
+        argument.name?.value ??
+        (argument.value.type === "identifier"
+          ? argument.value.value
+          : undefined);
+      const type = name === undefined ? undefined : fields.get(name);
+      if (name === undefined || type === undefined) {
+        this.report(
+          error(
+            "unknown-field",
+            name === undefined
+              ? `Name the field of ${owner} this is for, as in field := value.`
+              : `${owner} has no field called ${name}. \`create\` uses the names of its model's fields, and of its navigation fields.`,
+            argument.position,
+          ),
+        );
+        this.value(argument.value, facts);
+        continue;
+      }
+      if (expression.data !== undefined && !navigation.has(name)) {
+        this.report(
+          error(
+            "field-with-data",
+            `${name} is one of the fields that \`with\` gives, so only navigation fields can be given before it.`,
+            argument.position,
+          ),
+        );
+      }
+      if (given.has(name)) {
+        this.report(
+          error(
+            "duplicate-argument",
+            `${name} is given more than once.`,
+            argument.position,
+          ),
+        );
+      }
+      given.add(name);
+      this.givenField(argument.value, type, name, facts);
+    }
+
+    const model = this.modelType(entity);
+    if (expression.data !== undefined) {
+      if (model === undefined) {
+        this.value(expression.data, facts);
+      } else {
+        this.expectValue(
+          expression.data,
+          model,
+          facts,
+          `${owner}'s fields`,
+          false,
+        );
+      }
+    }
+
+    const missing = [
+      ...(model === undefined || expression.data !== undefined
+        ? []
+        : [...this.shared.modelFields(model.declaration)].filter(
+            ([, field]) => field.required,
+          )
+      ).map(([name]) => name),
+      ...[...navigation]
+        .filter(([, { farCardinality }]) => needsOne(farCardinality))
+        .map(([name]) => name),
+    ].filter((name) => !given.has(name));
+    if (missing.length > 0) {
+      this.report(
+        error(
+          "missing-argument",
+          `A new ${owner} needs ${missing.join(", ")}.`,
+          expression.entity.position,
+        ),
+      );
+    }
+
+    const errors: ModuleSymbol[] = [];
+    if (hasIdentity(entity)) {
+      errors.push(builtInError("Duplicate"));
+    }
+    const breaksRelation = [...navigation].some(
+      ([name, { farCardinality, nearCardinality }]) =>
+        given.has(name) &&
+        // The far end may already have as many as it can, or be taken from one that needs it.
+        (isSingle(nearCardinality) ||
+          (!isSingle(farCardinality) && needsOne(farCardinality))),
+    );
+    if (breaksRelation) {
+      errors.push(builtInError("CardinalityViolation"));
+    }
+    if (
+      model !== undefined &&
+      expression.data === undefined &&
+      this.shared.defaultsCanFail(model.declaration, given)
+    ) {
+      errors.push(builtInError("DefaultUnavailable"));
+    }
+    return result(entity, errors);
+  }
+
+  private modelType(
+    entity: EntityType,
+  ): Extract<Type, { kind: "model" }> | undefined {
+    const name = entity.declaration.lines.find(
+      (line) => line.type === "modelsBlock",
+    )?.models[0];
+    const type =
+      name === undefined
+        ? undefined
+        : typeOfSymbol(this.references.get(name));
+    return type?.kind === "model" ? type : undefined;
+  }
+
+  private update(expression: UpdateExpression, facts: Facts): Type {
+    const entity = this.stored(
+      this.value(expression.target, facts).type,
+      expression.target.position,
+      "update",
+    );
+    const fields =
+      entity === undefined ? undefined : this.givenFields(entity);
+    const given = new Set<string>();
+    for (const item of expression.changes?.items ?? []) {
+      if (item.name.type === "builtIn") {
+        continue;
+      }
+      const name =
+        item.name.type === "string" ? textOf(item.name) : item.name.value;
+      const type = fields?.get(name);
+      if (type === undefined) {
+        this.value(item.value, facts);
+        if (entity !== undefined) {
+          this.report(
+            error(
+              "unknown-field",
+              `${entity.symbol.name} has no field called ${name}. \`with\` uses the names of its model's fields, and of its navigation fields.`,
+              item.name.position,
+            ),
+          );
+        }
+        continue;
+      }
+      if (given.has(name)) {
+        this.report(
+          error(
+            "duplicate-argument",
+            `${name} is given more than once.`,
+            item.name.position,
+          ),
+        );
+      }
+      given.add(name);
+      this.givenField(item.value, type, name, facts);
+    }
+    if (entity === undefined) {
+      return UNCHECKED;
+    }
+    const errors = [builtInError("NotFound")];
+    if (hasIdentity(entity)) {
+      errors.push(builtInError("Duplicate"));
+    }
+    const breaksRelation = [
+      ...this.shared.navigationOf(entity.symbol).values(),
+    ].some(({ farCardinality, nearCardinality }) =>
+      isSingle(farCardinality)
+        ? nearCardinality !== "0..*"
+        : needsOne(farCardinality) || nearCardinality === "1",
+    );
+    if (breaksRelation) {
+      errors.push(builtInError("CardinalityViolation"));
+    }
+    return result(VOID, errors);
+  }
+
+  /**
+   * `create`, `update` or `delete` on its own line must have every error it can give listed, or
+   * be ignored, since otherwise data would be lost without a word.
+   */
+  private requireHandled(
+    expression: DataExpression,
+    errors: readonly ModuleSymbol[],
+  ): void {
+    const listed = this.listedErrors();
+    const unlisted = errors
+      .filter((symbol) => !includes(listed, symbol))
+      .map((symbol) => symbol.name);
+    if (unlisted.length === 0) {
+      return;
+    }
+    const keyword =
+      expression.type === "deleteEntity" ? "delete" : expression.type;
+    this.report(
+      error(
+        "unhandled-error",
+        `This \`${keyword}\` can give ${unlisted.join(" or ")}, which would be lost. List ${unlisted.join(" and ")} in \`raises\`, with \`cant::Errors\` imported, give the result a name and check it, or put \`ignore\` before it.`,
+        expression.position,
+      ),
+    );
   }
 
   private nameType(
@@ -1795,6 +2503,7 @@ class TypeChecker {
       type.kind === "unknown" ||
       type.kind === "nothing" ||
       type.kind === "stream" ||
+      type.kind === "page" ||
       (type.kind === "error" &&
         type.symbol === undefined &&
         type.among !== undefined)
@@ -1806,6 +2515,8 @@ class TypeChecker {
             ? "An UNKNOWN can't be interpolated. Narrow it with `instanceOf` first."
             : type.kind === "stream"
               ? "A stream can't be converted to text."
+              : type.kind === "page"
+                ? "A page can't be converted to text."
               : type.kind === "error"
                 ? "An error can only be converted to text once it has been narrowed to a specific error, or to ERROR."
                 : `${describe(type)} has no value, so it can't be interpolated.`,
@@ -1918,6 +2629,13 @@ class TypeChecker {
           .get(name);
         return field ?? missing(`${object.symbol.name}, as exposed,`);
       }
+      case "page":
+        // docs/adr/0051-storing-and-finding-entities.md#pageof
+        return name === "items"
+          ? { kind: "array", element: object.entity }
+          : name === "total" || name === "offset" || name === "size"
+            ? NUMBER
+            : missing("A page");
       case "map":
         // A map's type doesn't say which members it has (docs/adr/0021-collections.md).
         return optional(object.value);
@@ -2140,7 +2858,7 @@ class TypeChecker {
         symbol?.module === "cant::Collections" &&
         (symbol.name === "add" || symbol.name === "remove")
       ) {
-        this.navigationChange(expression, facts);
+        this.navigationChange(expression);
       }
       return UNCHECKED;
     }
@@ -2251,7 +2969,7 @@ class TypeChecker {
     if (
       symbol?.module === "cant::Collections" &&
       (symbol.name === "add" || symbol.name === "remove") &&
-      this.navigationChange(expression, facts)
+      this.navigationChange(expression)
     ) {
       return UNCHECKED;
     }
@@ -2336,7 +3054,6 @@ class TypeChecker {
    */
   private navigationChange(
     expression: Extract<Expression, { type: "call" }>,
-    facts: Facts,
   ): boolean {
     const set =
       expression.arguments.find((argument) => argument.name?.value === "set") ??
@@ -2345,9 +3062,9 @@ class TypeChecker {
     if (target?.type !== "member") {
       return false;
     }
-    const object = this.peek(target.object, facts);
+    const object = this.usedType(target.object);
     if (
-      object.kind !== "entity" ||
+      object?.kind !== "entity" ||
       !this.shared.navigationOf(object.symbol).has(target.property.value)
     ) {
       return false;
@@ -2358,6 +3075,12 @@ class TypeChecker {
       this.ignoring,
       "changing a relationship",
     );
+    // On its own line, it ends the action with the error, as an assignment does.
+    if (!this.ignoring) {
+      this.shared.deferred.set(expression, [
+        builtInError("CardinalityViolation"),
+      ]);
+    }
     return true;
   }
 
@@ -3073,6 +3796,20 @@ function orderedType(type: Type): string | undefined {
     ? name
     : undefined;
 }
+
+/** Whether a data store can order values of a type, in a condition or `orderBy` (docs/adr/0050-data-stores.md). */
+const sortable = (type: Type): boolean =>
+  orderedType(type) !== undefined &&
+  (type.kind !== "enum" ||
+    type.valueType === "TEXT" ||
+    type.valueType === "NUMBER");
+
+/** Whether an entity must have at least one at the end of a relation with this cardinality. */
+const needsOne = (cardinality: Cardinality): boolean =>
+  cardinality === "1" || cardinality === "1..*";
+
+const hasIdentity = (entity: EntityType): boolean =>
+  entity.declaration.lines.some((line) => line.type === "identityLine");
 
 const textOf = (literal: {
   parts: { type: string; value?: unknown }[];

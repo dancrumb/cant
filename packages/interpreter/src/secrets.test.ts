@@ -61,6 +61,7 @@ const program = (secrets: Record<string, Partial<CompiledSecret>>): CompiledProg
       { name, type: base('TEXT'), store: { kind: 'native', module: 'store.mjs', export: 'Store' }, position, ...secret },
     ]),
   ),
+  dataStores: {},
   relations: [],
   permissions: [],
   triggers: [],

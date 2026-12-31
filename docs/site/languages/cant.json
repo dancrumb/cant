@@ -18,15 +18,23 @@
           }
         },
         {
-          "match": "^(?:(export)\\s+)?(secretsStore|secret)\\s+([A-Za-z_][A-Za-z0-9_]*)(?:.*?\\s(from)\\b)?",
+          "match": "^(?:(export)\\s+)?(secretsStore|dataStore|secret)\\s+([A-Za-z_][A-Za-z0-9_]*)(?:.*?\\s(from)\\b)?",
           "captures": {
             "1": { "name": "keyword.other.cant" },
             "2": { "name": "keyword.other.cant" },
             "4": { "name": "keyword.other.cant" }
           }
         },
+        {
+          "match": "^\\s+(affinity|identity)\\s+(?=[A-Za-z_])",
+          "captures": { "1": { "name": "keyword.other.cant" } }
+        },
+        { "name": "keyword.other.cant", "match": "^\\s*(entity|relation)\\s+(?=[A-Za-z_])" },
+        { "name": "keyword.other.cant", "match": "^\\s+(models|expose|hide|parameters)\\s*$" },
+        { "name": "keyword.control.cant", "match": "\\b(pageOf|single|create|update)\\b(?=\\s+[A-Za-z_@])" },
+        { "name": "keyword.control.cant", "match": "\\b(where|orderBy|offset|size|desc|asc)\\b(?=\\s+[A-Za-z0-9_(!])(?!\\s+(?:and|or|in)\\b)" },
         { "name": "constant.language.cant", "match": "\\b(true|false|NOTHING)\\b" },
-        { "name": "support.type.cant", "match": "\\b(TEXT|NUMBER|BOOLEAN|DATE_TIME|DURATION|FILE|VOID|UNKNOWN|SET|SECRET|ERROR)\\b" },
+        { "name": "support.type.cant", "match": "\\b(TEXT|NUMBER|BOOLEAN|DATE_TIME|DURATION|FILE|VOID|UNKNOWN|SET|PAGE|SECRET|ERROR)\\b" },
         { "name": "keyword.control.cant", "match": "\\b(if|else|for|in|while|break|continue|return|raise|raises|pass|ignore|assert|delete)\\b" },
         { "name": "keyword.operator.word.cant", "match": "\\b(and|or|orElse|isEmpty|instanceOf|reveal)\\b" },
         { "name": "keyword.other.cant", "match": "\\b(import|into|export|const|enum|model|body|native|on)\\b" },

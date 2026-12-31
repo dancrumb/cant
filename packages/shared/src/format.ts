@@ -113,10 +113,29 @@ const BINARY_PRECEDENCE: Record<Ast.BinaryOperator, number> = {
   orElse: 8,
 };
 
+/** An operation on stored entities, which binds more loosely than any operator (docs/adr/0051-storing-and-finding-entities.md). */
+const LOOSEST = 0;
 const COMPARISON = 3;
 const PREFIX = 7;
 const POSTFIX = 9;
 const PRIMARY = 10;
+
+const isDataOperation = (node: Ast.Expression): node is Ast.DataExpression =>
+  ['pageOf', 'single', 'create', 'update', 'deleteEntity'].includes(node.type);
+
+/** Whether an expression ends with an `orderBy`, which would take in what follows a comma after it. */
+const endsWithOrderBy = (node: Ast.Expression): boolean => {
+  switch (node.type) {
+    case 'single':
+      return node.orderBy !== undefined;
+    case 'create':
+      return node.data !== undefined && endsWithOrderBy(node.data);
+    case 'unary':
+      return node.operator === 'ignore' && isDataOperation(node.argument) && endsWithOrderBy(node.argument);
+    default:
+      return false;
+  }
+};
 
 const precedence = (node: Ast.Expression): number => {
   switch (node.type) {
@@ -128,7 +147,14 @@ const precedence = (node: Ast.Expression): number => {
     case 'rolePredicate':
       return COMPARISON;
     case 'unary':
-      return PREFIX;
+      // `ignore` before one of the operations on entities applies to all of it.
+      return node.operator === 'ignore' && isDataOperation(node.argument) ? LOOSEST : PREFIX;
+    case 'pageOf':
+    case 'single':
+    case 'create':
+    case 'update':
+    case 'deleteEntity':
+      return LOOSEST;
     case 'member':
     case 'index':
     case 'call':
@@ -184,6 +210,11 @@ class Printer {
   /** The offset of the first `word` token at or after `from`, which the tree doesn't record. */
   private tokenAfter(word: string, from: number): number {
     return this.tokens.find((token) => token.start >= from && token.text === word)?.start ?? from;
+  }
+
+  /** The offset of the last `word` token before `before`. */
+  private wordBefore(word: string, before: number): number {
+    return this.tokens.findLast((token) => token.end <= before && token.text === word)?.start ?? before;
   }
 
   /** The offset of the last token that ends at or before `before`. */
@@ -282,6 +313,23 @@ class Printer {
           text(' from '),
           this.name(node.store),
         );
+      case 'dataStore': {
+        const header = cat(
+          text(`${exported}dataStore `, start),
+          this.name(node.name),
+          text(' from '),
+          node.implementation.type === 'string' ? this.slice(node.implementation) : this.name(node.implementation),
+        );
+        const { parameters } = node;
+        return parameters === undefined
+          ? header
+          : withBlock(header, [
+              withBlock(
+                this.keyword('parameters', this.tokenBefore(firstStart(parameters))),
+                parameters.map((parameter) => this.namedValue(parameter)),
+              ),
+            ]);
+      }
     }
   }
 
@@ -350,7 +398,7 @@ class Printer {
         items: node.assertions,
         print: (item) => {
           const assertion = item as Ast.Assertion;
-          return cat(this.expression(assertion.test), text(', '), this.expression(assertion.message));
+          return cat(this.item(assertion.test), text(', '), this.expression(assertion.message));
         },
       });
     }
@@ -414,6 +462,8 @@ class Printer {
         );
       case 'hideBlock':
         return withBlock(text('hide', start), node.items.map((item) => this.expression(item)));
+      case 'affinityLine':
+        return cat(text('affinity ', start), this.name(node.store));
     }
   }
 
@@ -455,6 +505,8 @@ return [];
         return cat(text('SET(', start), this.type(node.elementType), text(')'));
       case 'secretType':
         return node.valueType === undefined ? text('SECRET', start) : cat(text('SECRET(', start), this.type(node.valueType), text(')'));
+      case 'pageType':
+        return cat(text('PAGE(', start), this.name(node.entity), text(')'));
       case 'genericType':
         return cat(this.name(node.name), text('<'), join(node.arguments.map((argument) => this.type(argument)), ', '), text('>'));
       case 'identifier':
@@ -502,7 +554,7 @@ return text('return', start);
       case 'assert':
         return cat(
           text('assert ', start),
-          this.expression(node.test),
+          this.item(node.test),
           node.message === undefined ? [] : cat(text(', '), this.expression(node.message)),
         );
       case 'break':
@@ -551,7 +603,7 @@ return head;
   private arguments(args: Ast.Argument[]): Doc {
     return join(
       args.map((arg) =>
-        arg.name === undefined ? this.expression(arg.value) : cat(this.name(arg.name), text(' := '), this.expression(arg.value)),
+        arg.name === undefined ? this.item(arg.value) : cat(this.name(arg.name), text(' := '), this.item(arg.value)),
       ),
       ', ',
     );
@@ -562,6 +614,11 @@ return head;
     return force || precedence(node) < loosest
       ? cat(text('('), this.expression(node), text(')'))
       : this.expression(node);
+  }
+
+  /** An expression that a comma can follow. */
+  private item(node: Ast.Expression): Doc {
+    return endsWithOrderBy(node) ? this.operand(node, PRIMARY, true) : this.expression(node);
   }
 
   private expression(node: Ast.Expression | Ast.ConstantValue): Doc {
@@ -583,9 +640,9 @@ return head;
       case 'duration':
         return text(`DURATION("${node.value}")`, start, endOf(node));
       case 'array':
-        return this.collection(node, '[', ']', node.elements.map((element) => this.expression(element)));
+        return this.collection(node, '[', ']', node.elements.map((element) => this.item(element)));
       case 'set':
-        return this.collection(node, 'SET(', ')', node.elements.map((element) => this.expression(element)));
+        return this.collection(node, 'SET(', ')', node.elements.map((element) => this.item(element)));
       case 'object':
         return this.collection(
           node,
@@ -595,7 +652,7 @@ return head;
             cat(
               item.name.type === 'string' ? this.slice(item.name) : this.expression(item.name),
               text(' := '),
-              this.expression(item.value),
+              this.item(item.value),
             ),
           ),
         );
@@ -611,6 +668,9 @@ return head;
       case 'call':
         return cat(this.operand(node.callee, POSTFIX), text('('), this.arguments(node.arguments), text(')'));
       case 'unary': {
+        if (node.operator === 'ignore' && isDataOperation(node.argument)) {
+return cat(text('ignore ', start), this.expression(node.argument));
+}
         const argument = this.operand(node.argument, PREFIX);
         if (WORD_OPERATORS.has(node.operator)) {
 return cat(text(`${node.operator} `, start), argument);
@@ -644,6 +704,78 @@ return cat(text(`${node.operator} `, start), argument);
           this.name(node.role),
           text(' within '),
           this.operand(node.group, POSTFIX),
+        );
+      case 'pageOf':
+      case 'single':
+        return this.query(node);
+      case 'create':
+        return cat(
+          text('create ', start),
+          this.name(node.entity),
+          node.arguments === undefined ? [] : cat(text('('), this.arguments(node.arguments), text(')')),
+          node.data === undefined ? [] : cat(text(' with '), this.expression(node.data)),
+        );
+      case 'update':
+        return cat(
+          text('update ', start),
+          this.expression(node.target),
+          node.changes === undefined ? [] : cat(text(' with '), this.expression(node.changes)),
+        );
+      case 'deleteEntity':
+        return cat(text('delete ', start), this.expression(node.target));
+    }
+  }
+
+  /** A query, whose clauses go on lines of their own if they are written that way. */
+  private query(node: Ast.PageQuery | Ast.SingleQuery): Doc {
+    const clauses: { keyword: string; at: Node; value: Doc }[] = [];
+    if (node.where !== undefined) {
+clauses.push({ keyword: 'where', at: node.where, value: this.condition(node.where) });
+}
+    const [firstField] = node.orderBy ?? [];
+    if (node.orderBy !== undefined && firstField !== undefined) {
+      clauses.push({ keyword: 'orderBy', at: firstField, value: join(node.orderBy.map((field) => this.orderField(field)), ', ') });
+    }
+    if (node.type === 'pageOf') {
+      for (const keyword of ['offset', 'size'] as const) {
+        const value = node[keyword];
+        if (value !== undefined) {
+clauses.push({ keyword, at: value, value: this.operand(value, BINARY_PRECEDENCE['+']) });
+}
+      }
+    }
+    const header = cat(text(`${node.type} `, startOf(node)), this.name(node.entity));
+    const printed = clauses.map(({ keyword, at, value }) => cat(text(`${keyword} `, this.wordBefore(keyword, startOf(at))), value));
+    const [first] = clauses;
+    return first?.at.position !== undefined && first.at.position.start.line > node.entity.position.end.line
+      ? withBlock(header, printed)
+      : join([header, ...printed], ' ');
+  }
+
+  private orderField(node: Ast.OrderField): Doc {
+    return cat(this.name(node.field), text(node.direction === undefined ? '' : ` ${node.direction}`));
+  }
+
+  private condition(node: Ast.Condition): Doc {
+    const start = startOf(node);
+    const inParentheses = (condition: Ast.Condition): Doc => cat(text('('), this.condition(condition), text(')'));
+    switch (node.type) {
+      case 'fieldComparison':
+        return cat(this.name(node.field), text(` ${node.operator} `), this.operand(node.value, COMPARISON + 1));
+      case 'fieldEmpty':
+        return cat(text('isEmpty ', start), this.name(node.field));
+      case 'negatedCondition':
+        return cat(
+          text('!', start),
+          node.condition.type === 'fieldEmpty' ? this.condition(node.condition) : inParentheses(node.condition),
+        );
+      case 'conditionGroup':
+        // As in any expression, a group inside another is in parentheses, so how they group is plain to see.
+        return join(
+          node.conditions.map((condition) =>
+            condition.type === 'conditionGroup' ? inParentheses(condition) : this.condition(condition),
+          ),
+          ` ${node.operator} `,
         );
     }
   }

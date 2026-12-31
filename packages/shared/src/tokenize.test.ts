@@ -500,3 +500,44 @@ test('marks secret, secretsStore and from as keywords only in their declarations
   assert.deepEqual(describeTokens('secretsStore from from "./x.js"'), ['keyword:secretsStore', 'identifier:from', 'keyword:from', 'string:"./x.js"']);
   assert.deepEqual(describeTokens('    secret := reveal from'), ['identifier:secret', 'operator::=', 'operator:reveal', 'identifier:from']);
 });
+
+/** The words of an action's body that are keywords. */
+const keywordsIn = (...body: string[]): string[] =>
+  describeTokens(['action A(): VOID', '    body', ...body.map((line) => `        ${line}`)].join('\n'))
+    .slice(7)
+    .filter((token) => token.startsWith('keyword:'))
+    .map((token) => token.slice('keyword:'.length));
+
+test('marks the words that store and find entities as keywords only where they are used', () => {
+  assert.deepEqual(
+    keywordsIn('x := pageOf db::Task where offset == offset and done == true orderBy size desc, asc offset offset size size'),
+    ['pageOf', 'where', 'true', 'orderBy', 'desc', 'offset', 'size'],
+  );
+  assert.deepEqual(
+    keywordsIn('return pageOf Task', '    where size == size', '    orderBy size desc', '    size size', 'size := where'),
+    ['return', 'pageOf', 'where', 'orderBy', 'desc', 'size'],
+  );
+  assert.deepEqual(keywordsIn('create User(with) with with', 'update @subject with { size := size }'), ['create', 'with', 'update', 'with']);
+  assert.deepEqual(keywordsIn('single := create(update)', 'raise create with single', 'x.update := pageOf + size'), ['raise', 'with']);
+});
+
+test('marks dataStore, affinity and parameters as keywords only in their declarations', () => {
+  assert.deepEqual(
+    describeTokens('export dataStore Main from "./x.js"\n    parameters\n        parameters := affinity\nentity A\n    affinity Main'),
+    [
+      'keyword:export',
+      'keyword:dataStore',
+      'identifier:Main',
+      'keyword:from',
+      'string:"./x.js"',
+      'keyword:parameters',
+      'identifier:parameters',
+      'operator::=',
+      'identifier:affinity',
+      'keyword:entity',
+      'identifier:A',
+      'keyword:affinity',
+      'identifier:Main',
+    ],
+  );
+});
