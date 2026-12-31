@@ -781,7 +781,7 @@ async function allows({ holderCardinality, ownerCardinality }: Relation, steps: 
   return true;
 }
 
-/** Whether a value is an entity, or a collection or a page that holds one. */
+/** Whether a value is an entity, or a collection, an object or a page that holds one. */
 function holdsEntity(value: RuntimeValue): boolean {
   switch (value.kind) {
     case 'entity':
@@ -791,6 +791,7 @@ function holdsEntity(value: RuntimeValue): boolean {
     case 'set':
       return value.elements.some((element) => element !== undefined && holdsEntity(element));
     case 'map':
+    case 'object':
       return value.members.some(([, member]) => holdsEntity(member));
     default:
       return false;

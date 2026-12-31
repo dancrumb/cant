@@ -17,6 +17,8 @@ writeFileSync(
   join(root, 'store.mjs'),
   `const values = ${JSON.stringify({
     GOOD: '{"host":"db","port":5432,"tls":true,"since":"2026-01-01T00:00:00Z","timeout":"PT5S","mode":"live","owner":{"name":"Ada"},"note":null,"extra":1}',
+    CLUSTER: '{"hosts":["a","a"],"ports":[1,2,1],"limits":{"cpu":4},"owners":[{"name":"Ada"}]}',
+    BAD_CLUSTER: '{"hosts":["a",7],"ports":{},"limits":{"hunter2":"x"},"owners":[{}]}',
     BROKEN: 'hunter2 {',
     WRONG: '{"host":"hunter2","port":"hunter2"}',
     MISSING_FIELD: '{"port":1}',
@@ -49,6 +51,16 @@ const program = (secrets: Record<string, Partial<CompiledSecret>>): CompiledProg
         field('mode', named('Mode'), true),
         field('owner', named('Owner'), true),
         field('note', base('TEXT'), true),
+      ],
+      defaultOrder: [],
+    },
+    'main.cant#Cluster': {
+      kind: 'model',
+      fields: [
+        field('hosts', { kind: 'array', element: base('TEXT') }),
+        field('ports', { kind: 'set', element: base('NUMBER') }),
+        field('limits', { kind: 'map', value: base('NUMBER') }),
+        field('owners', { kind: 'array', element: named('Owner') }),
       ],
       defaultOrder: [],
     },
@@ -112,6 +124,31 @@ test('reads a model from JSON, with every type of field, and ignores other membe
     ],
   };
   assert.deepEqual(values.get('main.cant#GOOD'), expected);
+});
+
+test('reads collections in a model from JSON, and says which of their elements are wrong', async () => {
+  const { values, problems } = await read({ CLUSTER: { type: named('Cluster') } });
+  assert.deepEqual(problems, []);
+  assert.deepEqual(values.get('main.cant#CLUSTER'), {
+    kind: 'object',
+    model: 'main.cant#Cluster',
+    members: [
+      ['hosts', { kind: 'array', elements: [{ kind: 'text', value: 'a' }, { kind: 'text', value: 'a' }] }],
+      ['ports', { kind: 'set', elements: [{ kind: 'number', value: 1 }, { kind: 'number', value: 2 }] }],
+      ['limits', { kind: 'map', members: [['cpu', { kind: 'number', value: 4 }]] }],
+      ['owners', { kind: 'array', elements: [{ kind: 'object', model: 'main.cant#Owner', members: [['name', { kind: 'text', value: 'Ada' }]] }] }],
+    ],
+  });
+  // A map's member is given by its place, since its name is part of the secret.
+  assert.deepEqual(
+    (await read({ BAD_CLUSTER: { type: named('Cluster') } })).problems.map(({ message }) => message),
+    [
+      'its field hosts[1] must be a string.',
+      'its field ports must be a JSON array.',
+      'its field limits[0] must be a number.',
+      'its field owners[0].name is missing.',
+    ],
+  );
 });
 
 test("says what is wrong with a secret's JSON, without its value", async () => {

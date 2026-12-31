@@ -352,7 +352,7 @@ class Reader {
     if (!isPlain(value)) {
       throw this.wrong(path, "isn't an object");
     }
-    const members: Extract<RuntimeValue, { kind: 'object' }>['members'] = [];
+    const members: [string, RuntimeValue][] = [];
     for (const field of model.fields) {
       const given = Object.hasOwn(value, field.name) ? value[field.name] : undefined;
       if (given === undefined) {
@@ -361,20 +361,7 @@ class Reader {
         }
         continue;
       }
-      const read = this.read(given, field.type, `${path}.${field.name}`);
-      switch (read.kind) {
-        case 'text':
-        case 'number':
-        case 'boolean':
-        case 'dateTime':
-        case 'duration':
-        case 'enum':
-        case 'object':
-          members.push([field.name, read]);
-          break;
-        default:
-          throw new Panic(`The interpreter can't hold a ${read.kind} in an object yet, as ${path}.${field.name} would.`);
-      }
+      members.push([field.name, this.read(given, field.type, `${path}.${field.name}`)]);
     }
     return { kind: 'object', model: symbol, members };
   }

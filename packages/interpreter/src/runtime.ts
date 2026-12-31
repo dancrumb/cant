@@ -1,5 +1,5 @@
 import { CantDuration, type Contents } from '@dancrumb/cant-native';
-import type { BaseValue, SourcePosition, SymbolId, Value } from '@dancrumb/cant-shared';
+import type { BaseValue, EnumValue, SourcePosition, SymbolId } from '@dancrumb/cant-shared';
 
 /** The values a program has while it runs, and the ways it can stop. */
 
@@ -68,9 +68,22 @@ export class EntityValue {
 /** Whether two entities are the same one: they have the same type and `@id`. */
 export const sameEntity = (a: EntityValue, b: EntityValue): boolean => a === b || (a.entity === b.entity && a.id === b.id);
 
+/**
+ * An object (docs/adr/0027-object-shapes.md): of a named model, or of an anonymous one when
+ * `model` is missing. Unlike a constant's, its members can be collections and entities.
+ */
+export interface RuntimeObject {
+  kind: 'object';
+  /** The model's symbol ID. */
+  model?: SymbolId;
+  members: [name: string, value: RuntimeValue][];
+}
+
 /** A value while the program runs: a Cant value, a standard stream, or what a call gives. */
 export type RuntimeValue =
-  | Value
+  | BaseValue
+  | EnumValue
+  | RuntimeObject
   | { kind: 'stream'; name: 'stdin' | 'stdout' | 'stderr' }
   /** An array (docs/adr/0021-collections.md#arrays): its elements, in order, with `undefined` for an empty slot. */
   | { kind: 'array'; elements: (RuntimeValue | undefined)[] }
@@ -82,7 +95,7 @@ export type RuntimeValue =
    * A `SECRET`, whose value only `reveal` gives (docs/adr/0049-secrets.md). It has no value when a
    * test case didn't give it one (docs/adr/0052-running-tests.md#secrets).
    */
-  | { kind: 'secret'; name: string; value?: Value }
+  | { kind: 'secret'; name: string; value?: RuntimeValue }
   /** `@subject`, when there is no subject. Any other subject is an entity (docs/adr/0010-security.md). */
   | { kind: 'anonymous' }
   /** An entity (docs/adr/0051-storing-and-finding-entities.md). */

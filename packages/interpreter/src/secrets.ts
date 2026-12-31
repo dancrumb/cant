@@ -12,8 +12,8 @@ import {
   type CompiledTypeRef,
   type SourcePosition,
   type SymbolId,
-  type Value,
 } from '@dancrumb/cant-shared';
+import { equal, type RuntimeValue } from './runtime.ts';
 import { STANDARD_STORES } from './stdlib/index.ts';
 
 /**
@@ -26,11 +26,11 @@ export interface SecretsOptions {
   root: string;
   context: NativeContext;
   /** Make an object of a model from the members it is given, filling in its defaults. */
-  construct: (model: SymbolId, members: [string, Value][], position: SourcePosition) => Promise<Value>;
+  construct: (model: SymbolId, members: [string, RuntimeValue][], position: SourcePosition) => Promise<RuntimeValue>;
 }
 
 export interface SecretsResult {
-  values: Map<SymbolId, Value>;
+  values: Map<SymbolId, RuntimeValue>;
   /** Everything wrong with the secrets that couldn't be read, in the order they are declared. A secret has one for each field that is wrong. */
   problems: { secret: CompiledSecret; message: string }[];
 }
@@ -47,7 +47,7 @@ class SecretProblem extends Error {
 
 /** Read every secret a program declares, from all their stores at once. */
 export async function readSecrets(program: CompiledProgram, options: SecretsOptions): Promise<SecretsResult> {
-  const values = new Map<SymbolId, Value>();
+  const values = new Map<SymbolId, RuntimeValue>();
   const problems: SecretsResult['problems'] = [];
   const outcomes = await Promise.all(
     Object.entries(program.secrets).map(async ([symbol, secret]) => {
@@ -73,7 +73,7 @@ export async function readSecrets(program: CompiledProgram, options: SecretsOpti
 
 const messageOf = (caught: unknown): string => (caught instanceof Error ? caught.message : String(caught));
 
-async function readSecret(program: CompiledProgram, secret: CompiledSecret, options: SecretsOptions): Promise<Value> {
+async function readSecret(program: CompiledProgram, secret: CompiledSecret, options: SecretsOptions): Promise<RuntimeValue> {
   const { store, storeName } = await loadStore(secret, options.root);
   let text: unknown;
   try {
@@ -146,7 +146,7 @@ class JsonReader {
   /** Everything that is wrong with the JSON, in the order of the fields. */
   readonly problems: string[] = [];
   private readonly program: CompiledProgram;
-  private readonly construct: (model: SymbolId, members: [string, Value][]) => Promise<Value>;
+  private readonly construct: (model: SymbolId, members: [string, RuntimeValue][]) => Promise<RuntimeValue>;
 
   constructor(program: CompiledProgram, construct: JsonReader['construct']) {
     this.program = program;
@@ -157,7 +157,7 @@ class JsonReader {
    * The value, or `undefined` if anything in it is wrong, which is added to `problems`. `path`
    * holds the names of the fields that lead to the value.
    */
-  async read(json: unknown, type: CompiledTypeRef, path: string[]): Promise<Value | undefined> {
+  async read(json: unknown, type: CompiledTypeRef, path: string[]): Promise<RuntimeValue | undefined> {
     switch (type.kind) {
       case 'base': {
         if (type.name === 'FILE') {
@@ -173,10 +173,42 @@ class JsonReader {
       case 'enum':
         return this.member(json, type.values, path);
       case 'array':
-      case 'set':
-      case 'map':
-        this.fail(path, `is ${type.kind === 'array' ? 'an array' : `a ${type.kind}`}, which the interpreter can't hold in an object yet.`);
-        return undefined;
+      case 'set': {
+        if (!Array.isArray(json)) {
+          this.fail(path, 'must be a JSON array.');
+          return undefined;
+        }
+        const elements: RuntimeValue[] = [];
+        let valid = true;
+        for (const [index, given] of (json as unknown[]).entries()) {
+          const value = await this.read(given, type.element, within(path, index));
+          if (value === undefined) {
+            valid = false;
+          } else if (type.kind === 'array' || !elements.some((element) => equal(element, value))) {
+            // A set holds no two equal values (docs/adr/0021-collections.md#sets).
+            elements.push(value);
+          }
+        }
+        return valid ? { kind: type.kind, elements } : undefined;
+      }
+      case 'map': {
+        if (!isJsonObject(json)) {
+          this.fail(path, 'must be a JSON object.');
+          return undefined;
+        }
+        const members: [string, RuntimeValue][] = [];
+        let valid = true;
+        for (const [index, [name, given]] of Object.entries(json).entries()) {
+          // A member's name is part of the value, so a message only gives its place.
+          const value = await this.read(given, type.value, within(path, index));
+          if (value === undefined) {
+            valid = false;
+          } else {
+            members.push([name, value]);
+          }
+        }
+        return valid ? { kind: 'map', members } : undefined;
+      }
       case 'named': {
         const declared = this.program.types[type.symbol];
         if (declared?.kind === 'enum') {
@@ -184,15 +216,15 @@ class JsonReader {
           return value === undefined ? undefined : { kind: 'enum', enum: type.symbol, value };
         }
         if (declared?.kind === 'model') {
-          if (typeof json !== 'object' || json === null || Array.isArray(json)) {
+          if (!isJsonObject(json)) {
             this.fail(path, 'must be a JSON object.');
             return undefined;
           }
-          const members: [string, Value][] = [];
+          const members: [string, RuntimeValue][] = [];
           let valid = true;
           for (const field of declared.fields) {
             // JSON.parse makes every member an own property, even one called `__proto__`.
-            const given: unknown = Object.hasOwn(json, field.name) ? (json as Record<string, unknown>)[field.name] : undefined;
+            const given: unknown = Object.hasOwn(json, field.name) ? json[field.name] : undefined;
             if (given !== undefined && given !== null) {
               const value = await this.read(given, field.type, [...path, field.name]);
               if (value === undefined) {
@@ -229,6 +261,11 @@ class JsonReader {
     this.problems.push(path.length === 0 ? `its value ${problem}` : `its field ${path.join('.')} ${problem}`);
   }
 }
+
+/** The path to one of a collection's elements or members, by its place in it. */
+const within = (path: string[], index: number): string[] => [...path.slice(0, -1), `${path.at(-1) ?? ''}[${String(index)}]`];
+
+const isJsonObject = (json: unknown): json is Record<string, unknown> => typeof json === 'object' && json !== null && !Array.isArray(json);
 
 /** A JSON value as a base value of one kind, or `undefined` if it isn't one. */
 function baseFrom(json: unknown, kind: BaseValue['kind']): BaseValue | undefined {

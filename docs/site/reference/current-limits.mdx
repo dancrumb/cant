@@ -11,7 +11,6 @@ The compiler is ahead of the interpreter. `cant check` accepts everything on thi
 | Changing an array, a map or an object: `xs[0] := 1`, `delete map.name` | Make a new collection with `Collections::concat`. You can change a set with `Collections::add` and `remove`, and a [stored entity](/language/stored-entities)'s fields. |
 | Using an optional parameter that has no default and was left out | Give it a default, as in `title?: TEXT := ""` |
 | Naming a map, as in `stock := { apples := 3 }`, then passing it as a map | Write the braces in the call itself |
-| An array, map or set in a model's field | Pass the collection as a parameter of its own. When you create an [entity](/language/stored-entities), give the field in the parentheses, not after `with`. |
 | A `FILE` in a stored entity | Store its address as `TEXT` |
 | Triggers other than `Start` and `TestCase` | A program with one doesn't start, but you can still [test](/language/testing) it |
 | Actions written in TypeScript, with `native` | None yet |

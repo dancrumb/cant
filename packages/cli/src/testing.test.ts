@@ -349,3 +349,41 @@ test('raises an error with its data for a caller to check, and applies a Start t
   assert.equal(refused.status, 1);
   assert.match(refused.stderr, /auth\.cant:6:9: panic: The subject isn't allowed to run Main/);
 });
+
+test('objects hold collections, which are shared, and converted to text one layer deep', () => {
+  passes(
+    'import cant::Collections',
+    'model Person',
+    '    name: TEXT',
+    'model Team',
+    '    name: TEXT',
+    '    members: [Person]',
+    '    tags?: SET(TEXT) := SET("new")',
+    '    scores: {NUMBER}',
+    'action Make(): Team',
+    '    body',
+    '        return { name := "Core", members := [{ name := "Ada" }, { name := "Bob" }], scores := { ada := 1 } }',
+    'action Describe(): TEXT',
+    '    body',
+    '        team := Make()',
+    '        return "${team}"',
+    'action Names(): TEXT',
+    '    body',
+    '        team := Make()',
+    '        return "${Collections::length(team.members)} ${team.members} ${team.tags} ${team.scores}"',
+    'action Shared(): BOOLEAN',
+    '    body',
+    '        team := Make()',
+    '        tags := team.tags',
+    '        Collections::add(set := tags, value := "old")',
+    '        return "old" in team.tags',
+    'action Anonymous(): TEXT',
+    '    body',
+    '        value := { list := [1, 2], inner := { list := [3] } }',
+    '        return "${value} ${value.inner.list}"',
+    ...testCase('Describe', 'text', 'assertions', '    @result == "name: Core, members: collection, tags: collection, scores: collection", "${@result}"'),
+    ...testCase('Names', 'fields', 'assertions', '    @result == "2 name: Ada, name: Bob new ada: 1", "${@result}"'),
+    ...testCase('Shared', 'shared', 'assertions', '    @result, "the same set"'),
+    ...testCase('Anonymous', 'anonymous', 'assertions', '    @result == "list: collection, inner: model 3", "${@result}"'),
+  );
+});

@@ -56,6 +56,8 @@ return false;
   return prototype === Object.prototype || prototype === null;
 };
 
+const isCollection = (value: unknown): boolean => Array.isArray(value) || value instanceof Map || value instanceof Set;
+
 /** Whether a set holds a value equal to `value` (docs/adr/0021-collections.md#sets). */
 export const holds = (set: ReadonlySet<unknown>, value: unknown): boolean => [...set].some((element) => equal(element, value));
 
@@ -88,8 +90,8 @@ return [...collection].map(textOf);
 /**
  * A value as text (docs/adr/0011-converting-values-to-text.md): a base value as the shared
  * helpers write it, a `FILE` as its URL, a collection as its members joined with ", ", and an
- * object as its fields, `name: value`, with an object inside written as `model`, since a plain
- * object doesn't say which model it is.
+ * object as its fields, `name: value`, with a collection inside written as `collection`, and an
+ * object as `model`, since a plain object doesn't say which model it is.
  */
 export function textOf(value: unknown): string {
   const base = baseValue(value);
@@ -102,12 +104,12 @@ return value.url().href;
   if (value instanceof EntityValue) {
 return value.id;
 }
-  if (Array.isArray(value) || value instanceof Map || value instanceof Set) {
+  if (isCollection(value)) {
 return memberTexts(value).join(', ');
 }
   if (isObject(value)) {
     return Object.entries(value)
-      .map(([name, member]) => `${name}: ${isObject(member) ? 'model' : textOf(member)}`)
+      .map(([name, member]) => `${name}: ${isObject(member) ? 'model' : isCollection(member) ? 'collection' : textOf(member)}`)
       .join(', ');
   }
   throw new TypeError(`${typeof value} isn't a Cant value.`);

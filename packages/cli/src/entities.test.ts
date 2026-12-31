@@ -393,3 +393,35 @@ test('passes an operation\'s error on, and converts text to an enum when it runs
   const { store } = await runs([ADA, 'text := "nope"', 'ignore create Task(title := "a", owner := ada, status := text)']);
   assert.deepEqual(stored(store, 'Task'), {});
 });
+
+test('stores and loads collections inside objects', async () => {
+  const declarations = [
+    'model Line',
+    '    product: TEXT',
+    '    labels: [TEXT]',
+    'model OrderRecord',
+    '    lines: [Line]',
+    '    counts: {NUMBER}',
+    'entity Order',
+    '    affinity Main',
+    '    models',
+    '        OrderRecord',
+    '    expose',
+    '        @all',
+  ];
+  const { store, written } = await runs(
+    [
+      'create Order(lines := [{ product := "Pen", labels := ["blue", "new"] }], counts := { pens := 2 })',
+      'order := single Order',
+      'for line in order.lines',
+      '    Say("${line}")',
+      '    for label in line.labels',
+      '        Say(label)',
+      'update order with { counts := { pens := 3 } }',
+      'create Order with { lines := [], counts := {} }',
+    ],
+    declarations,
+  );
+  assert.equal(written, 'product: Pen, labels: collection;blue;new;');
+  assert.deepEqual(stored(store, 'Order'), { 1: { lines: [{ product: 'Pen', labels: ['blue', 'new'] }], counts: new Map([['pens', 3]]) }, 2: { lines: [], counts: new Map() } });
+});

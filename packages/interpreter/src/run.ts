@@ -215,7 +215,7 @@ class Interpreter {
   /** `@result`, once a test case's action has finished. */
   private result: RuntimeValue | undefined;
   /** The value of each secret, once they have been read. */
-  private secrets: ReadonlyMap<string, Value> = new Map();
+  private secrets: ReadonlyMap<string, RuntimeValue> = new Map();
   /** The operations on stored entities, once the data stores that hold them are open. */
   private entities: Entities;
 
@@ -273,7 +273,7 @@ class Interpreter {
     const { values, problems } = await readSecrets(this.program, {
       root,
       context: { signal: this.signal },
-      construct: async (model, members, position) => this.valueOf(await this.construct(model, members, position), position),
+      construct: (model, members, position) => this.construct(model, members, position),
     });
     if (problems.length > 0) {
       const lines = problems.map(({ secret, message }) => {
@@ -306,7 +306,7 @@ class Interpreter {
     this.now = now?.kind === 'dateTime' ? now.value : Date.now();
     this.entities = this.entitiesIn(testStores(this.program, { signal: this.signal }));
     try {
-      const secrets = new Map<string, Value>();
+      const secrets = new Map<string, RuntimeValue>();
       for (const [symbol, value] of Object.entries(trigger.secrets ?? {})) {
         secrets.set(symbol, await this.completed(value, trigger.position));
       }
@@ -369,15 +369,15 @@ class Interpreter {
   }
 
   /** A constant the compiler converted to a model, with the defaults that only a running program can work out. */
-  private async completed(value: Value, position: SourcePosition): Promise<Value> {
+  private async completed(value: Value, position: SourcePosition): Promise<RuntimeValue> {
     if (value.kind !== 'object') {
       return value;
     }
-    const members: [string, Value][] = [];
+    const members: [string, RuntimeValue][] = [];
     for (const [name, member] of value.members) {
       members.push([name, await this.completed(member, position)]);
     }
-    return value.model === undefined ? { kind: 'object', members } : this.valueOf(await this.construct(value.model, members, position), position);
+    return value.model === undefined ? { kind: 'object', members } : this.construct(value.model, members, position);
   }
 
   private action(symbol: string, position: SourcePosition): CompiledAction {
@@ -677,7 +677,7 @@ class Interpreter {
         if (value.kind !== 'object') {
           throw new Panic(`Only an object can be copied to a map, not a ${value.kind}.`, expression.position);
         }
-        return { kind: 'map', members: value.members.map(([name, member]): [string, RuntimeValue] => [name, member]) };
+        return { kind: 'map', members: [...value.members] };
       }
       case 'array':
       case 'set': {
@@ -701,9 +701,9 @@ class Interpreter {
         return value;
       }
       case 'object': {
-        const members: [string, Value][] = [];
+        const members: [string, RuntimeValue][] = [];
         for (const [name, member] of expression.members) {
-          members.push([name, this.valueOf(await this.evaluate(member, frame, fields), member.position)]);
+          members.push([name, held(await this.evaluate(member, frame, fields), member.position)]);
         }
         return { kind: 'object', members };
       }
@@ -1103,7 +1103,7 @@ class Interpreter {
    * use the fields before it. Its members are in the order of the model's fields, and a field that
    * is optional and empty isn't one of them.
    */
-  private async construct(symbol: string, given: [string, Value][], position: SourcePosition): Promise<RuntimeValue> {
+  private async construct(symbol: string, given: [string, RuntimeValue][], position: SourcePosition): Promise<RuntimeValue> {
     const model = this.program.types[symbol];
     if (model?.kind !== 'model') {
       throw new Panic(`The compiled program has no model ${symbol}.`, position);
@@ -1114,21 +1114,21 @@ class Interpreter {
   /** The members of an object with these fields, and its defaults. */
   private async fill(
     { fields, defaultOrder }: Pick<CompiledModel, 'fields' | 'defaultOrder'>,
-    given: [string, Value][],
+    given: [string, RuntimeValue][],
     what: string,
     position: SourcePosition,
-  ): Promise<[string, Value][]> {
-    const known = new Map<string, Value>(given);
+  ): Promise<[string, RuntimeValue][]> {
+    const known = new Map<string, RuntimeValue>(given);
     for (const index of defaultOrder) {
       const field = fields[index];
       if (field?.default !== undefined && !known.has(field.name)) {
         const value = await this.evaluate(field.default, [], known);
         if (value.kind !== 'nothing') {
-          known.set(field.name, this.valueOf(value, field.default.position));
+          known.set(field.name, held(value, field.default.position));
         }
       }
     }
-    const members: [string, Value][] = [];
+    const members: [string, RuntimeValue][] = [];
     for (const field of fields) {
       const value = known.get(field.name);
       if (value !== undefined) {
@@ -1180,8 +1180,26 @@ class Interpreter {
     if (value.kind === 'map') {
       return value.members.map(([name, member]) => `${name}: ${this.text(member, position)}`).join(', ');
     }
+    // An object is its fields, one layer deep (docs/adr/0011-converting-values-to-text.md#models).
+    if (value.kind === 'object') {
+      return value.members.map(([name, member]) => `${name}: ${this.fieldText(member, position)}`).join(', ');
+    }
     // An entity is its `@id` (docs/adr/0011-converting-values-to-text.md).
     return value.kind === 'entity' ? value.id : toText(value);
+  }
+
+  /** An object's field as text: an object inside it is its model's name, and a collection is `collection`. */
+  private fieldText(value: RuntimeValue, position: SourcePosition): string {
+    switch (value.kind) {
+      case 'object':
+        return value.model === undefined ? 'model' : nameOf(value.model);
+      case 'array':
+      case 'set':
+      case 'map':
+        return 'collection';
+      default:
+        return this.text(value, position);
+    }
   }
 
   /** A value as native code is given it (docs/adr/0036-native-modules.md#representing-values). */
@@ -1266,7 +1284,7 @@ class Interpreter {
     if (typeof value === 'object' && value !== null && Object.getPrototypeOf(value) === Object.prototype) {
       return {
         kind: 'object',
-        members: Object.entries(value).map(([name, member]) => [name, this.valueOf(this.fromNative(member, position), position)]),
+        members: Object.entries(value).map(([name, member]) => [name, held(this.fromNative(member, position), position)]),
       };
     }
     throw new Panic(
@@ -1274,15 +1292,21 @@ class Interpreter {
       position,
     );
   }
+}
 
-  private valueOf(value: RuntimeValue, position: SourcePosition): Value {
-    if (value.kind === 'stream' || value.kind === 'nothing' || value.kind === 'secret' || value.kind === 'raised' || value.kind === 'anonymous') {
-      throw new Panic(`An object can't hold ${value.kind === 'raised' ? 'an error' : value.kind === 'anonymous' ? '@subject' : `a ${value.kind}`}.`, position);
-    }
-    if (value.kind === 'array' || value.kind === 'set' || value.kind === 'map' || value.kind === 'entity' || value.kind === 'page') {
-      throw new Panic(`The interpreter can't hold a ${value.kind} in an object yet.`, position);
-    }
-    return value;
+/** A value that an object is given as a member, which can be any that a field's type can be. */
+function held(value: RuntimeValue, position: SourcePosition): RuntimeValue {
+  switch (value.kind) {
+    case 'stream':
+    case 'nothing':
+    case 'secret':
+      throw new Panic(`An object can't hold a ${value.kind}.`, position);
+    case 'raised':
+      throw new Panic("An object can't hold an error.", position);
+    case 'anonymous':
+      throw new Panic("An object can't hold @subject.", position);
+    default:
+      return value;
   }
 }
 
