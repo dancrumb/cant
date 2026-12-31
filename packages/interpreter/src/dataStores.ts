@@ -286,6 +286,8 @@ class Reader {
 
   read(value: unknown, type: CompiledTypeRef, path: string): RuntimeValue {
     switch (type.kind) {
+      case 'readonly':
+        return this.read(value, type.inner, path);
       case 'base': {
         if (type.name === 'FILE') {
           throw new Panic(`The interpreter can't hold a FILE yet, such as ${path}.`);

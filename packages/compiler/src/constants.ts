@@ -361,6 +361,7 @@ return undefined;
       case 'setType':
         return holds(type.elementType);
       case 'mapType':
+      case 'readonlyType':
         return holds(type.valueType);
       case 'identifier':
       case 'qualifiedIdentifier': {

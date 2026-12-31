@@ -230,6 +230,27 @@ resolveType(argument, namespace);
       case 'qualifiedIdentifier':
         resolve(type, namespace, expected);
         break;
+      case 'readonlyType': {
+        const inner = type.valueType;
+        resolveType(inner, namespace, expected);
+        const symbol = inner.type === 'identifier' || inner.type === 'qualifiedIdentifier' ? references.get(inner) : undefined;
+        // A name that wasn't found has been reported already, and so has a SECRET.
+        const applies =
+          ['arrayType', 'setType', 'mapType', 'unknownType', 'genericType', 'secretType'].includes(inner.type) ||
+          ((inner.type === 'identifier' || inner.type === 'qualifiedIdentifier') && (symbol === undefined || symbol.typeKind === 'model' || symbol.typeKind === 'internal'));
+        if (!applies) {
+          report(
+            error(
+              'misplaced-readonly',
+              inner.type === 'readonlyType'
+                ? '`readonly` is written twice.'
+                : `\`readonly\` only applies to an array, a map, a set, a model or UNKNOWN.${symbol?.typeKind === 'entity' ? ' An entity is changed with `update`, whoever holds it.' : ''}`,
+              type.position,
+            ),
+          );
+        }
+        break;
+      }
       case 'arrayType':
       case 'setType':
         resolveType(type.elementType, namespace);
@@ -263,7 +284,11 @@ return;
       case 'instanceOf': {
         const target = typed.target as TypeRef | { type: 'errorType' };
         if (target.type !== 'errorType') {
-resolveType(target, namespace, 'type');
+          resolveType(target, namespace, 'type');
+          const readonly = readonlyIn(target);
+          if (readonly !== undefined) {
+            report(error('instance-of-readonly', "`instanceOf` can't test whether a value is `readonly`, which only the compiler knows. Leave `readonly` out. A value that is `readonly` stays so.", readonly.position));
+          }
 }
         break;
       }
@@ -438,5 +463,20 @@ function checkNative(
         native.position,
       ),
     );
+  }
+}
+
+/** The first `readonly` in a type, if there is one. */
+function readonlyIn(type: TypeRef): TypeRef | undefined {
+  switch (type.type) {
+    case 'readonlyType':
+      return type;
+    case 'arrayType':
+    case 'setType':
+      return readonlyIn(type.elementType);
+    case 'mapType':
+      return readonlyIn(type.valueType);
+    default:
+      return undefined;
   }
 }

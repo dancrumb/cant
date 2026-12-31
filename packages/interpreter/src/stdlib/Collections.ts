@@ -81,6 +81,28 @@ target.delete(element);
 }
 };
 
+/**
+ * A copy of a collection or an object, and everything inside it. The interpreter copies the
+ * program's own values instead of calling this, so that they keep their models and enums.
+ */
+export const copy: NativeAction = ({ value }) => copyOf(value);
+
+const copyOf = (value: unknown): unknown => {
+  if (Array.isArray(value)) {
+    // `map` keeps empty slots empty.
+    return value.map(copyOf);
+  }
+  if (value instanceof Map) {
+    return new Map([...(value as Map<string, unknown>)].map(([name, member]) => [name, copyOf(member)]));
+  }
+  if (value instanceof Set) {
+    return new Set([...(value as Set<unknown>)].map(copyOf));
+  }
+  return typeof value === 'object' && value !== null && Object.getPrototypeOf(value) === Object.prototype
+    ? Object.fromEntries(Object.entries(value).map(([name, member]) => [name, copyOf(member)]))
+    : value;
+};
+
 /** A new set of the elements in both `first` and `second`. */
 export const intersect: NativeAction = ({ first, second }) =>
   new Set([...(first as Set<unknown>)].filter((element) => holds(second as Set<unknown>, element)));

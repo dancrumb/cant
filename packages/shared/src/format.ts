@@ -515,6 +515,8 @@ return [];
         return node.valueType === undefined ? text('SECRET', start) : cat(text('SECRET(', start), this.type(node.valueType), text(')'));
       case 'pageType':
         return cat(text('PAGE(', start), this.name(node.entity), text(')'));
+      case 'readonlyType':
+        return cat(text('readonly ', start), this.type(node.valueType));
       case 'genericType':
         return cat(this.name(node.name), text('<'), join(node.arguments.map((argument) => this.type(argument)), ', '), text('>'));
       case 'identifier':

@@ -47,15 +47,15 @@ export action sign(number: NUMBER): NUMBER
     native "./Math.js"
 
 // The smallest of `numbers`, or NOTHING when there are none.
-export action min(numbers: Collection<NUMBER>): NUMBER?
+export action min(numbers: readonly Collection<NUMBER>): NUMBER?
     native "./Math.js"
 
 // The largest of `numbers`, or NOTHING when there are none.
-export action max(numbers: Collection<NUMBER>): NUMBER?
+export action max(numbers: readonly Collection<NUMBER>): NUMBER?
     native "./Math.js"
 
 // `numbers` added together, in order, or 0 when there are none.
-export action sum(numbers: Collection<NUMBER>): NUMBER
+export action sum(numbers: readonly Collection<NUMBER>): NUMBER
     native "./Math.js"
 
 // The square root of `number`.

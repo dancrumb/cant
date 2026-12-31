@@ -39,6 +39,8 @@ export class JsonReader {
    */
   async read(json: unknown, type: CompiledTypeRef, path: string[]): Promise<RuntimeValue | undefined> {
     switch (type.kind) {
+      case 'readonly':
+        return this.read(json, type.inner, path);
       case 'base': {
         if (type.name === 'FILE') {
           break;

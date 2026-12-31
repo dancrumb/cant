@@ -28,6 +28,7 @@ import {
   builtInError,
   Deferral,
   EntityValue,
+  copyOf,
   equal,
   FailedConversion,
   moduleOf,
@@ -679,6 +680,10 @@ class Interpreter {
     if (implementation === undefined) {
       throw new Panic(`The interpreter has no implementation of ${symbol}.`, position);
     }
+    // Native code has no models or enums, so the program's own values are copied here.
+    if (symbol === 'cant::Collections#copy') {
+      return copyOf(values[0] ?? NOTHING);
+    }
     const args: Record<string, unknown> = {};
     action.parameters.forEach((parameter, index) => {
       const value = values[index];
@@ -914,13 +919,15 @@ class Interpreter {
       case 'single':
         return this.entities.single(expression.entity, await this.query(expression, frame, fields), expression.position);
       case 'create': {
-        const given = await this.members(expression.fields, frame, fields);
-        const data = expression.data === undefined ? undefined : await this.evaluate(expression.data, frame, fields);
+        // Copies, so that an entity never holds part of a value that something else can change, or
+        // that nothing should (docs/adr/0054-read-only-values.md#copies).
+        const given = copiesOf(await this.members(expression.fields, frame, fields));
+        const data = expression.data === undefined ? undefined : copyOf(await this.evaluate(expression.data, frame, fields));
         return this.entities.create(expression.entity, given, data, expression.position);
       }
       case 'update': {
         const target = this.entity(await this.evaluate(expression.target, frame, fields), expression.position);
-        return this.entities.update(target, await this.members(expression.changes, frame, fields), expression.position);
+        return this.entities.update(target, copiesOf(await this.members(expression.changes, frame, fields)), expression.position);
       }
       case 'deleteEntity':
         return this.entities.delete(this.entity(await this.evaluate(expression.target, frame, fields), expression.position), expression.position);
@@ -1309,6 +1316,8 @@ class Interpreter {
         return value.kind !== 'nothing' && value.kind !== 'raised';
       case 'anyError':
         return value.kind === 'raised';
+      case 'readonly':
+        return this.isInstance(value, type.inner, position);
       case 'optional':
         return value.kind === 'nothing' || this.isInstance(value, type.inner, position);
       case 'nothing':
@@ -1515,7 +1524,8 @@ class Interpreter {
    * A value native code gave, as a Cant value: of the type the action declares, or the type its
    * JavaScript value gives (docs/adr/0036-native-modules.md#inferring-types).
    */
-  private fromNative(value: unknown, position: SourcePosition, type?: CompiledTypeRef): RuntimeValue {
+  private fromNative(value: unknown, position: SourcePosition, declared?: CompiledTypeRef): RuntimeValue {
+    const type = declared?.kind === 'readonly' ? declared.inner : declared;
     if (value === undefined) {
       return NOTHING;
     }
@@ -1555,6 +1565,8 @@ class Interpreter {
     );
   }
 }
+
+const copiesOf = (members: [string, RuntimeValue][]): [string, RuntimeValue][] => members.map(([name, value]) => [name, copyOf(value)]);
 
 /** A value that an object is given as a member, which can be any that a field's type can be. */
 function held(value: RuntimeValue, position: SourcePosition): RuntimeValue {

@@ -213,7 +213,8 @@ RaisedError
 // ----- Types: docs/adr/0007-actions.md, docs/adr/0012-base-types.md, docs/adr/0021-collections.md -----
 
 TypeRef
-  = BaseType
+  = ReadOnlyType
+  / BaseType
   / UnknownType
   / SetType
   / SecretType
@@ -223,6 +224,13 @@ TypeRef
   / MapType
   / GenericType
   / Name
+
+// `readonly [TEXT]` (docs/adr/0054-read-only-values.md). `readonly` can still be a type's name,
+// so it is only special when another type follows it.
+ReadOnlyType
+  = "readonly" !IdentifierPart __ valueType:TypeRef {
+      return u('readonlyType', { valueType, position: toPosition(location()) });
+    }
 
 // `Collection<T>`: a generic type with its type arguments. Only standard library modules can
 // write one (docs/adr/0043-standard-library-generics.md).

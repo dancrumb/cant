@@ -1679,3 +1679,19 @@ test('parses PAGE types, and reserves only PAGE', () => {
     ),
   );
 });
+
+test('parses readonly types, and types called readonly', () => {
+  const types = (parameters: string): unknown[] => {
+    const [action] = parse(`action A(${parameters}): VOID\n    body\n        return\n`).children;
+    assert.ok(action?.type === 'action');
+    return action.parameters.map(({ valueType }) => withoutPositions(valueType));
+  };
+  const text = { type: 'baseType', name: 'TEXT' };
+  assert.deepEqual(types('a: readonly [TEXT], b: {readonly Team}, c: readonly, d?: readonly := 1, readonly: TEXT'), [
+    { type: 'readonlyType', valueType: { type: 'arrayType', elementType: text } },
+    { type: 'mapType', valueType: { type: 'readonlyType', valueType: { type: 'identifier', value: 'Team' } } },
+    { type: 'identifier', value: 'readonly' },
+    { type: 'identifier', value: 'readonly' },
+    text,
+  ]);
+});

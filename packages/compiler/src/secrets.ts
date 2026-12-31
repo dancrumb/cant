@@ -134,6 +134,7 @@ export function unreadablePart(type: TypeRef, references: References, seen = new
     case 'setType':
       return unreadablePart(type.elementType, references, seen);
     case 'mapType':
+    case 'readonlyType':
       return unreadablePart(type.valueType, references, seen);
     case 'identifier':
     case 'qualifiedIdentifier': {

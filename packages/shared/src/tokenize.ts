@@ -425,6 +425,17 @@ markKeyword(token);
     }
 
     for (const [index, token] of line.entries()) {
+      // 0054: `readonly` before a type. Two names, or a name and a space and a bracket, are never side by side in a value.
+      const next = line[index + 1];
+      if (
+        isWord(token, 'readonly') &&
+        [':', '(', '[', '{', '<'].includes(line[index - 1]?.text ?? '') &&
+        next !== undefined &&
+        next.column > token.column + token.text.length &&
+        (['identifier', 'keyword'].includes(next.kind) || ['[', '{'].includes(next.text))
+      ) {
+        markKeyword(token);
+      }
       // 0023: `raise <error> with <value>`.
       if (token.text === 'raise' && token.kind === 'keyword') {
         const name = line[index + 1]?.text === '::' ? index + 3 : index + 1;

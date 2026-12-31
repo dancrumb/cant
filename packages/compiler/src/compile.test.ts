@@ -51,7 +51,7 @@ test('names modules from the root, keeps only the entry module\'s triggers, and 
       'trigger Unused on Start',
     ],
   });
-  assert.equal(program.format, 6);
+  assert.equal(program.format, 7);
   assert.equal(program.entry, 'main.cant');
   assert.deepEqual(program.actions['lib/greet.cant#Greet']?.implementation, { kind: 'native', module: 'lib/native/greet.js' });
   assert.deepEqual(program.actions['cant::IO#write']?.implementation, { kind: 'standard' });

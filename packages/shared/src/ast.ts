@@ -187,8 +187,15 @@ export interface PageType extends Node {
   entity: Name;
 }
 
+/** `readonly T`, whose value can't be changed through it (docs/adr/0054-read-only-values.md). */
+export interface ReadOnlyType extends Node {
+  type: 'readonlyType';
+  position: Position;
+  valueType: TypeRef;
+}
+
 export type TypeRef = BaseType | UnknownType | EnumType | ArrayType | MapType | SetType | SecretType | GenericType | Name
-  | PageType;
+  | PageType | ReadOnlyType;
 
 /** `ERROR`, the type of every error, on the right of `instanceOf` (docs/adr/0023-error-handling.md). */
 export interface ErrorType extends Node {

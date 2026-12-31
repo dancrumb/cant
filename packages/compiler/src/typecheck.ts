@@ -56,6 +56,11 @@ import {
   type TypeBindings,
   UNCHECKED,
   UNKNOWN,
+  asCopied,
+  asReadonly,
+  holderOf,
+  holdsReadonly,
+  isReadonly,
   VOID,
   type Assignable,
   type AssignOptions,
@@ -109,6 +114,12 @@ const result = (
   errors.length === 0 && !anyError
     ? value
     : { kind: "result", value, errors, anyError };
+
+const COPY_HINT = "`Collections::copy` gives a copy that can be changed.";
+
+/** The type of what is read out of a value: `readonly`, if the value is (docs/adr/0054-read-only-values.md#how-far-it-goes). */
+const readFrom = (holder: Type, type: Type): Type =>
+  isReadonly(holder) ? asReadonly(type) : type;
 
 /** A result the program ignores, which it can use without checking, and panics if it holds an error. */
 const asIgnored = (type: Type): Type =>
@@ -838,7 +849,8 @@ class TypeChecker {
     // The type each of the body's fields must have, from every argument so far.
     const settled = new Map<string, Type>();
     /** Whether a field can have a type. One that already has another is reported. */
-    const settle = (name: string, type: Type, position: Position): boolean => {
+    const settle = (name: string, found: Type, position: Position): boolean => {
+      const type = asCopied(found);
       const earlier = settled.get(name);
       if (
         earlier !== undefined &&
@@ -865,10 +877,11 @@ class TypeChecker {
       const parameter = action?.parameters.find(
         (candidate) => candidate.name.value === argument.value,
       );
+      // A value read from a request is a new one, whether or not the parameter is `readonly`.
       const type =
         parameter === undefined
           ? UNCHECKED
-          : typeOf(parameter.valueType, this.references);
+          : asCopied(typeOf(parameter.valueType, this.references));
 
       if (part.part === "path" && part.name !== undefined) {
         if (type.kind === "entity") {
@@ -1647,10 +1660,31 @@ class TypeChecker {
 
   /**
    * Report a change to something that a program can only read: a page's field, since a page is only
-   * made by `pageOf` (docs/adr/0051-storing-and-finding-entities.md), or an entity's `@id`, which its
-   * data store gives it (docs/adr/0024-built-in-values.md).
+   * made by `pageOf` (docs/adr/0051-storing-and-finding-entities.md), an entity's `@id`, which its
+   * data store gives it (docs/adr/0024-built-in-values.md), or anything in a `readonly` value
+   * (docs/adr/0054-read-only-values.md).
    */
   private rejectReadOnly(target: Expression): boolean {
+    const holder =
+      target.type === "member" || target.type === "index"
+        ? this.usedType(target.object)
+        : undefined;
+    // A page says more below about why it can't be changed.
+    if (
+      holder !== undefined &&
+      isReadonly(holder) &&
+      holder.kind !== "page" &&
+      holder.kind !== "unknown"
+    ) {
+      this.report(
+        error(
+          "read-only-value",
+          `This can't be changed, because it is in a ${describe(holder)}. ${COPY_HINT}`,
+          target.position,
+        ),
+      );
+      return true;
+    }
     if (target.type === "member" && target.property.value === "@id") {
       this.report(
         error(
@@ -2102,7 +2136,12 @@ class TypeChecker {
     this.report(
       error(
         "type-mismatch",
-        `${what} must be ${describe(expected)}, but this is ${describe(found)}.`,
+        `${what} must be ${describe(expected)}, but this is ${describe(found)}.${
+          holdsReadonly(found) &&
+          this.assignable(asCopied(found), expected)
+            ? ` ${COPY_HINT}`
+            : ""
+        }`,
         position,
       ),
     );
@@ -2662,9 +2701,10 @@ class TypeChecker {
     name: string,
     facts: Facts,
   ): void {
+    // An entity is given a copy, so the value can be `readonly` (docs/adr/0054-read-only-values.md#copies).
     const typed = this.expectValue(
       value,
-      type,
+      asReadonly(type),
       facts,
       `The value for ${name}`,
       true,
@@ -2755,7 +2795,7 @@ class TypeChecker {
       } else {
         this.expectValue(
           expression.data,
-          model,
+          asReadonly(model),
           facts,
           `${owner}'s fields`,
           false,
@@ -3088,6 +3128,16 @@ class TypeChecker {
       } else if (!this.assignable(type, element)) {
         if (this.assignable(element, type)) {
           element = type;
+        } else if (
+          this.assignable(asReadonly(type), asReadonly(element)) ||
+          this.assignable(asReadonly(element), asReadonly(type))
+        ) {
+          // Each has something `readonly` that the other doesn't.
+          element = asReadonly(
+            this.assignable(asReadonly(type), asReadonly(element))
+              ? element
+              : type,
+          );
         } else {
           this.report(
             error(
@@ -3195,7 +3245,9 @@ class TypeChecker {
         return UNCHECKED;
       case "model": {
         const field = this.shared.modelFields(object.declaration).get(name);
-        return field === undefined ? missing(object.symbol.name) : field.type;
+        return field === undefined
+          ? missing(object.symbol.name)
+          : readFrom(object, field.type);
       }
       case "anonymous":
         return object.fields.get(name) ?? missing("This object");
@@ -3208,7 +3260,7 @@ class TypeChecker {
       case "page":
         // docs/adr/0051-storing-and-finding-entities.md#pageof
         return name === "items"
-          ? { kind: "array", element: object.entity }
+          ? readFrom(object, { kind: "array", element: object.entity })
           : name === "total" || name === "offset" || name === "size"
             ? NUMBER
             : missing("A page");
@@ -3372,7 +3424,7 @@ class TypeChecker {
             );
             return UNCHECKED;
           }
-          return field;
+          return readFrom(object, field);
         }
         // The index is a field's name, so it's text, as a map's key is (docs/adr/0049-secrets.md).
         if (isSecret(index.type)) {
@@ -3382,13 +3434,17 @@ class TypeChecker {
           type.kind === "optional" ? type.inner : type,
         );
         const first = types[0];
-        return first !== undefined &&
+        const found =
+          first !== undefined &&
           types.every(
             (type) =>
               this.assignable(type, first) && this.assignable(first, type),
           )
-          ? optional(first)
-          : optional(UNKNOWN);
+            ? first
+            : types.some(holdsReadonly)
+              ? asReadonly(UNKNOWN)
+              : UNKNOWN;
+        return optional(readFrom(object, found));
       }
       case "set":
         this.report(
@@ -3510,11 +3566,13 @@ class TypeChecker {
     );
 
     const bindings: TypeBindings = new Map();
+    const settled = new Set<string>();
     for (const { parameter, typed } of given) {
       this.bindTypes(
         typeOf(parameter.valueType, this.references),
         typed.type,
         bindings,
+        settled,
       );
     }
 
@@ -3540,6 +3598,17 @@ class TypeChecker {
       }
     }
 
+    if (symbol?.module === "cant::Collections" && symbol.name === "copy") {
+      const value = given[0];
+      if (value !== undefined) {
+        this.checkCopied(value.typed.type, value.argument.value.position);
+      }
+      // Everything inside is copied too, so nothing in the result is `readonly`.
+      for (const [name, type] of bindings) {
+        bindings.set(name, asCopied(type));
+      }
+    }
+
     // Changing a relationship is a statement that can raise CardinalityViolation, which `ignore`
     // before it ignores (docs/adr/0035-entity-relationships.md), so its type isn't checked.
     if (
@@ -3552,13 +3621,56 @@ class TypeChecker {
     return this.actionResult(action, [], bindings);
   }
 
+  /** `cant::Collections`'s `copy` takes a collection or an object (docs/adr/0054-read-only-values.md#copies). */
+  private checkCopied(type: Type, position: Position): void {
+    if (type.kind === "optional") {
+      this.uncheckedOptional(type, position);
+    } else if (
+      ![
+        "array",
+        "map",
+        "set",
+        "model",
+        "anonymous",
+        "unknown",
+        "unchecked",
+      ].includes(type.kind)
+    ) {
+      this.report(
+        error(
+          "type-mismatch",
+          `Only a collection or an object can be copied, but this is ${describe(type)}.`,
+          position,
+        ),
+      );
+    }
+  }
+
   /**
    * Work out what the type parameters in a parameter's type stand for, from the type of the
    * argument given for it. A type parameter keeps the first type it is given, unless a later
    * argument's type is wider, such as `[NUMBER]` after the `[NOTHING]` of an empty array. Types
    * that don't match are left for the check that follows.
+   *
+   * A type parameter for what is in a collection that the action can change, such as `add`'s, is
+   * `settled` by that collection, so that nothing else can be put in it.
    */
-  private bindTypes(declared: Type, given: Type, bindings: TypeBindings): void {
+  private bindTypes(
+    declared: Type,
+    given: Type,
+    bindings: TypeBindings,
+    settled: Set<string>,
+  ): void {
+    const held = (inner: Type, found: Type): void => {
+      this.bindTypes(inner, found, bindings, settled);
+      if (
+        inner.kind === "variable" &&
+        !isReadonly(declared) &&
+        bindings.has(inner.name)
+      ) {
+        settled.add(inner.name);
+      }
+    };
     switch (declared.kind) {
       case "variable": {
         // An empty collection's NOTHING, or a value this pass doesn't check, says nothing about it.
@@ -3569,34 +3681,39 @@ class TypeChecker {
         ) {
           return;
         }
+        // `C` can also be the type of a new collection that the action gives, so for `readonly C`,
+        // only what is inside is still `readonly` (docs/adr/0054-read-only-values.md#the-standard-library).
+        const type = isReadonly(declared) ? holderOf(given) : given;
         if (
           declared.bound !== undefined &&
-          !this.assignable(given, declared.bound)
+          !this.assignable(type, declared.bound)
         ) {
           return;
         }
         const bound = bindings.get(declared.name);
         if (
           bound === undefined ||
-          (!this.assignable(given, bound) && this.assignable(bound, given))
+          (!settled.has(declared.name) &&
+            !this.assignable(type, bound) &&
+            this.assignable(bound, type))
         ) {
-          bindings.set(declared.name, given);
+          bindings.set(declared.name, type);
         }
         return;
       }
       case "array":
       case "set":
         if (given.kind === declared.kind) {
-          this.bindTypes(declared.element, given.element, bindings);
+          held(declared.element, given.element);
         }
         return;
       case "map":
         if (given.kind === "map") {
-          this.bindTypes(declared.value, given.value, bindings);
+          held(declared.value, given.value);
         } else if (given.kind === "anonymous") {
           // An object value can be a map (docs/adr/0021-collections.md).
           for (const field of given.fields.values()) {
-            this.bindTypes(declared.value, field, bindings);
+            this.bindTypes(declared.value, field, bindings, settled);
           }
         }
         return;
@@ -3608,7 +3725,7 @@ class TypeChecker {
               ? given.value
               : undefined;
         if (element !== undefined) {
-          this.bindTypes(declared.element, element, bindings);
+          held(declared.element, element);
         }
         return;
       }
@@ -3617,6 +3734,7 @@ class TypeChecker {
           declared.inner,
           given.kind === "optional" ? given.inner : given,
           bindings,
+          settled,
         );
         return;
       default:
@@ -3891,11 +4009,16 @@ class TypeChecker {
       );
       return right;
     }
-    const fallback = right.kind === "optional" ? right.inner : right;
-    if (
-      !this.assignable(fallback, left.inner) &&
-      !this.assignable(left.inner, fallback)
-    ) {
+    let value = left.inner;
+    let fallback = right.kind === "optional" ? right.inner : right;
+    const related = (): boolean =>
+      this.assignable(fallback, value) || this.assignable(value, fallback);
+    // Whichever it gives, the result can't be changed if either of them can't be.
+    if (!related() && (holdsReadonly(value) || holdsReadonly(fallback))) {
+      value = asReadonly(value);
+      fallback = asReadonly(fallback);
+    }
+    if (!related()) {
       this.report(
         error(
           "type-mismatch",
@@ -3905,11 +4028,8 @@ class TypeChecker {
       );
     }
     // The result has the fallback's type (docs/adr/0016-handling-optional-values.md).
-    return right.kind === "optional"
-      ? optional(left.inner)
-      : this.assignable(left.inner, fallback)
-        ? fallback
-        : left.inner;
+    const given = this.assignable(value, fallback) ? fallback : value;
+    return right.kind === "optional" ? optional(given) : given;
   }
 
   /** `==` and `!=` need operands of one type, except enums, compared by value, and UNKNOWN (docs/adr/0019-operators.md). */
@@ -3930,7 +4050,9 @@ class TypeChecker {
     if (left.kind === "error" || right.kind === "error") {
       return false;
     }
-    return this.assignable(left, right) || this.assignable(right, left);
+    // Comparing changes nothing.
+    const [a, b] = [asReadonly(left), asReadonly(right)];
+    return this.assignable(a, b) || this.assignable(b, a);
   }
 
   private inOperator(
@@ -4327,7 +4449,11 @@ class TypeChecker {
     if (!truth) {
       return NO_FACTS;
     }
-    return new Map([[key, condition.optional ? optional(target) : target]]);
+    // A `readonly` value stays so (docs/adr/0054-read-only-values.md#unknown).
+    const narrowed = holdsReadonly(current) ? asReadonly(target) : target;
+    return new Map([
+      [key, condition.optional ? optional(narrowed) : narrowed],
+    ]);
   }
 
   /** The key narrowing records a name under: its declaration, for a local, or `@name`. */

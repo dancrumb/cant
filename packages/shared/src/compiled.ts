@@ -25,7 +25,7 @@ export interface CompiledProgram {
 }
 
 /** The version of the compiled program's structure, which the interpreter checks. */
-export const COMPILED_FORMAT = 6;
+export const COMPILED_FORMAT = 7;
 
 /** The source of each module, kept apart from the compiled program (docs/adr/0039-compiled-programs.md). */
 export interface SourceMap {
@@ -60,6 +60,8 @@ export type CompiledTypeRef =
   | { kind: 'array' | 'set'; element: CompiledTypeRef }
   | { kind: 'map'; value: CompiledTypeRef }
   | { kind: 'optional'; inner: CompiledTypeRef }
+  /** `readonly T`. The compiler has checked that nothing changes it (docs/adr/0054-read-only-values.md). */
+  | { kind: 'readonly'; inner: CompiledTypeRef }
   /** `SECRET(T)` (docs/adr/0049-secrets.md). */
   | { kind: 'secret'; inner: CompiledTypeRef }
   /** `PAGE(E)`, what `pageOf` gives (docs/adr/0051-storing-and-finding-entities.md). */

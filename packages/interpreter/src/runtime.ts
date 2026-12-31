@@ -151,6 +151,50 @@ export function equal(left: RuntimeValue, right: RuntimeValue): boolean {
   return left === right;
 }
 
+/**
+ * A copy of a value and everything inside it, which can be changed without changing the original
+ * (docs/adr/0054-read-only-values.md#copies). Entities, and values that nothing can change, are
+ * shared. What the value holds in two places, the copy does too.
+ */
+export function copyOf(value: RuntimeValue, copied = new Map<RuntimeValue, RuntimeValue>()): RuntimeValue {
+  const known = copied.get(value);
+  if (known !== undefined) {
+    return known;
+  }
+  // Each copy is recorded before it is filled, since a value can hold itself.
+  const start = <C extends RuntimeValue>(copy: C): C => {
+    copied.set(value, copy);
+    return copy;
+  };
+  switch (value.kind) {
+    case 'array': {
+      const copy = start({ kind: 'array', elements: [] as (RuntimeValue | undefined)[] });
+      for (const element of value.elements) {
+        copy.elements.push(element === undefined ? undefined : copyOf(element, copied));
+      }
+      return copy;
+    }
+    case 'set': {
+      const copy = start({ kind: 'set', elements: [] as RuntimeValue[] });
+      for (const element of value.elements) {
+        copy.elements.push(copyOf(element, copied));
+      }
+      return copy;
+    }
+    case 'map':
+    case 'object': {
+      const members: [string, RuntimeValue][] = [];
+      const copy = start({ ...value, members });
+      for (const [name, member] of value.members) {
+        members.push([name, copyOf(member, copied)]);
+      }
+      return copy;
+    }
+    default:
+      return value;
+  }
+}
+
 /** A JavaScript value's base value, if it is one (docs/adr/0036-native-modules.md#inferring-types). */
 export function baseOf(value: unknown): BaseValue | undefined {
   if (typeof value === 'string') {

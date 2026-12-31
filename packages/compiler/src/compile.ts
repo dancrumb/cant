@@ -270,6 +270,8 @@ throw new Error(`The compiler couldn't resolve a name at ${this.where(name.posit
         return { kind: 'set', element: this.typeRef(ref.elementType) };
       case 'mapType':
         return { kind: 'map', value: this.typeRef(ref.valueType) };
+      case 'readonlyType':
+        return { kind: 'readonly', inner: this.typeRef(ref.valueType) };
       case 'secretType':
       case 'genericType':
       case 'pageType':

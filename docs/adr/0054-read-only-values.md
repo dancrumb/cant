@@ -43,7 +43,7 @@ Through a `readonly` value, a program can't:
 - `delete` one;
 - pass it to something that could change it, such as `add` and `remove` from `cant::Collections`.
 
-Each is a compile-time error. Everything that only reads still works: members and indexes, `for`, `in`, `==`, `isEmpty` and converting to text.
+Each is a compile-time error. An object value or a collection given where a `readonly` type is expected can hold `readonly` values, as in `{ name := "Core", members := regions }` for a `readonly Team`. Everything that only reads still works: members and indexes, `for`, `in`, `==`, `isEmpty` and converting to text.
 
 ### Passing values
 
@@ -106,7 +106,7 @@ mine := Collections::copy(regions)
 mine[2] := "ap"                        // regions still has two elements
 ```
 
-It takes a collection or an object, and copies everything inside it, except entities and files, which the copy shares. If it only copied the outer collection, what is inside would still be `readonly`.
+It takes a collection, an object or an `UNKNOWN`, and copies everything inside it, except entities and files, which the copy shares. If it only copied the outer collection, what is inside would still be `readonly`.
 
 `create` and `update` also take `readonly` values for an entity's fields. They copy what they are given, so a stored entity never holds part of a constant.
 
@@ -121,7 +121,7 @@ export action values<T>(map: readonly {T}): [T]
 export action isSubset<T>(subset: readonly SET(T), superset: readonly SET(T)): BOOLEAN
 ```
 
-The same goes for `size`, `join`, `keys`, `intersect`, `difference`, and the `data` of `cant::Console`'s actions ([ADR 0044](0044-console.md)). `add` and `remove` still need a set that can be changed.
+The same goes for `size`, `join`, `keys`, `intersect`, `difference`, and the `data` of `cant::Console`'s actions ([ADR 0044](0044-console.md)). `add` and `remove` still need a set that can be changed, and what they are given must fit the set's own element type, so a `readonly` value can't be put in a `SET([TEXT])`.
 
 When a `readonly` collection is given for a type parameter ([ADR 0043](0043-standard-library-generics.md)), its elements are `readonly` too. So `values` of a `readonly {Team}` gives a `[readonly Team]`: a new array that can be changed, of teams that can't. `copy` is the exception: since it copies everything inside too, nothing in its result is `readonly`.
 

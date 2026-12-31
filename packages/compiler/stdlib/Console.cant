@@ -15,25 +15,25 @@ export enum LogLevel
     Trace
 
 // Log `message`, and any `data`, as an error.
-export action error(message: TEXT, data?: {UNKNOWN}): VOID
+export action error(message: TEXT, data?: readonly {UNKNOWN}): VOID
     native "./Console.js"
 
 // Log `message`, and any `data`, as a warning.
-export action warn(message: TEXT, data?: {UNKNOWN}): VOID
+export action warn(message: TEXT, data?: readonly {UNKNOWN}): VOID
     native "./Console.js"
 
 // Log `message`, and any `data`, as information.
-export action info(message: TEXT, data?: {UNKNOWN}): VOID
+export action info(message: TEXT, data?: readonly {UNKNOWN}): VOID
     native "./Console.js"
 
 // Log `message`, and any `data`, as a detail for debugging.
-export action debug(message: TEXT, data?: {UNKNOWN}): VOID
+export action debug(message: TEXT, data?: readonly {UNKNOWN}): VOID
     native "./Console.js"
 
 // Log `message`, and any `data`, as a trace of what the program is doing.
-export action trace(message: TEXT, data?: {UNKNOWN}): VOID
+export action trace(message: TEXT, data?: readonly {UNKNOWN}): VOID
     native "./Console.js"
 
 // Log `message`, and any `data`, at `level`, which is `Info` when it is left out.
-export action log(level?: LogLevel := LogLevel.Info, message: TEXT, data?: {UNKNOWN}): VOID
+export action log(level?: LogLevel := LogLevel.Info, message: TEXT, data?: readonly {UNKNOWN}): VOID
     native "./Console.js"

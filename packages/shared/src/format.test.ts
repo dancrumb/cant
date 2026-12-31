@@ -400,3 +400,10 @@ test('keeps the clauses of a query on their own lines', () => {
     ),
   );
 });
+
+test('writes readonly before a type with one space', () => {
+  formatsTo(
+    lines('action A( x:readonly   [readonly  Team] ): readonly {TEXT}', '    body', '        return x'),
+    lines('action A(x: readonly [readonly Team]): readonly {TEXT}', '    body', '        return x'),
+  );
+});

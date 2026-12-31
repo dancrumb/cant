@@ -16,26 +16,31 @@ export type BaseName = BaseType['name'];
 /** One value of an enum, as a key that is equal exactly when the values are, such as `TEXT:paid`. */
 export type EnumValue = string;
 
-/** The types the type checker works with (docs/adr/0012-base-types.md and the ADRs after it). */
+/**
+ * The types the type checker works with (docs/adr/0012-base-types.md and the ADRs after it).
+ *
+ * `readonly` is set on a type whose value can't be changed through it (docs/adr/0054-read-only-values.md).
+ * `asReadonly` sets it, on what is inside the type too.
+ */
 export type Type =
   | { kind: 'base'; name: BaseName }
   | { kind: 'void' }
   /** The element type of an empty collection, `[NOTHING]` (docs/adr/0021-collections.md). */
   | { kind: 'nothing' }
   /** A value of any type, whose type isn't known here (docs/adr/0033-unknown-type.md). */
-  | { kind: 'unknown' }
+  | { kind: 'unknown'; readonly?: true }
   /**
    * A value this pass doesn't check yet, such as the result of a standard library action, whose
    * signatures aren't written down yet. It is compatible with every type, both ways.
    */
   | { kind: 'unchecked' }
   | { kind: 'enum'; name?: string; symbol?: ModuleSymbol; values: ReadonlySet<EnumValue>; valueType: BaseName | undefined }
-  | { kind: 'array'; element: Type }
-  | { kind: 'map'; value: Type }
-  | { kind: 'set'; element: Type }
-  | { kind: 'model'; symbol: ModuleSymbol; declaration: ModelDeclaration }
+  | { kind: 'array'; element: Type; readonly?: true }
+  | { kind: 'map'; value: Type; readonly?: true }
+  | { kind: 'set'; element: Type; readonly?: true }
+  | { kind: 'model'; symbol: ModuleSymbol; declaration: ModelDeclaration; readonly?: true }
   /** An object value, matched by structure (docs/adr/0027-object-shapes.md). */
-  | { kind: 'anonymous'; fields: ReadonlyMap<string, Type> }
+  | { kind: 'anonymous'; fields: ReadonlyMap<string, Type>; readonly?: true }
   | { kind: 'entity'; symbol: ModuleSymbol; declaration: EntityDeclaration }
   /**
    * An error (docs/adr/0023-error-handling.md): a specific one, given by `symbol`, or, without
@@ -49,7 +54,7 @@ export type Type =
   | { kind: 'result'; value: Type; errors: readonly ModuleSymbol[]; anyError: boolean; /** Whether the program ignores its errors. */ ignored?: true }
   | { kind: 'optional'; inner: Type }
   /** `PAGE(E)`, what `pageOf` gives (docs/adr/0051-storing-and-finding-entities.md). */
-  | { kind: 'page'; entity: EntityType }
+  | { kind: 'page'; entity: EntityType; readonly?: true }
   /** `SECRET(T)`, whose value only `reveal` gives (docs/adr/0049-secrets.md). */
   | { kind: 'secret'; inner: Type }
   /** The unnamed type of `@subject` (docs/adr/0010-security.md). */
@@ -63,12 +68,12 @@ export type Type =
    * `Collection<T>`: an array, map or set of `element` (docs/adr/0021-collections.md). Internal,
    * so only standard library modules can write it (docs/adr/0043-standard-library-generics.md).
    */
-  | { kind: 'collection'; element: Type }
+  | { kind: 'collection'; element: Type; readonly?: true }
   /**
    * A type parameter of a standard library action, such as `T` in `values<T>(map: {T}): [T]`. Each
    * call works out the type it stands for from its arguments (docs/adr/0043-standard-library-generics.md).
    */
-  | { kind: 'variable'; name: string; bound?: Type };
+  | { kind: 'variable'; name: string; bound?: Type; readonly?: true };
 
 export type EntityType = Extract<Type, { kind: 'entity' }>;
 
@@ -85,6 +90,81 @@ export const UNCHECKED: Type = { kind: 'unchecked' };
 
 export const optional = (inner: Type): Type =>
   inner.kind === 'optional' || inner.kind === 'unchecked' ? inner : { kind: 'optional', inner };
+
+/** Whether a value of this type can't be changed through it (docs/adr/0054-read-only-values.md). */
+export const isReadonly = (type: Type): boolean => 'readonly' in type;
+
+/** Whether a type is `readonly`, or holds something that is. A named model's fields aren't looked at, since its name gives their types. */
+export function holdsReadonly(type: Type): boolean {
+  if (isReadonly(type)) {
+    return true;
+  }
+  switch (type.kind) {
+    case 'array':
+    case 'set':
+    case 'collection':
+      return holdsReadonly(type.element);
+    case 'map':
+    case 'result':
+      return holdsReadonly(type.value);
+    case 'optional':
+    case 'secret':
+      return holdsReadonly(type.inner);
+    case 'anonymous':
+      return [...type.fields.values()].some(holdsReadonly);
+    default:
+      return false;
+  }
+}
+
+/**
+ * A type whose value, and everything inside it, can't be changed through it, or can be, whatever
+ * `type` says (docs/adr/0054-read-only-values.md#how-far-it-goes). It stops at entities, and has
+ * no effect on a type with nothing inside it to change. A named model's fields get it when they
+ * are read, and a type parameter gets it from what it stands for.
+ */
+function withReadonly(type: Type, readonly: boolean): Type {
+  const inside = (inner: Type): Type => withReadonly(inner, readonly);
+  const flag = readonly ? { readonly } : {};
+  switch (type.kind) {
+    case 'unknown':
+      return { kind: 'unknown', ...flag };
+    case 'array':
+    case 'set':
+    case 'collection':
+      return { kind: type.kind, element: inside(type.element), ...flag };
+    case 'map':
+      return { kind: 'map', value: inside(type.value), ...flag };
+    case 'model':
+      return { kind: 'model', symbol: type.symbol, declaration: type.declaration, ...flag };
+    case 'anonymous':
+      return { kind: 'anonymous', fields: new Map([...type.fields].map(([name, field]) => [name, inside(field)])), ...flag };
+    case 'page':
+      return { kind: 'page', entity: type.entity, ...flag };
+    case 'optional':
+      return { kind: 'optional', inner: inside(type.inner) };
+    case 'secret':
+      return { kind: 'secret', inner: inside(type.inner) };
+    case 'result':
+      return { ...type, value: inside(type.value) };
+    default:
+      return type;
+  }
+}
+
+export const asReadonly = (type: Type): Type => withReadonly(type, true);
+/** The type of a copy, nothing in which is `readonly`. */
+export const asCopied = (type: Type): Type => withReadonly(type, false);
+
+/** A type that isn't `readonly` itself, though what is inside it still is, as for a new collection of the same elements. */
+export function holderOf(type: Type): Type {
+  if (!isReadonly(type)) {
+    return type;
+  }
+  const holder = { ...type } as Type & { readonly?: true };
+  delete holder.readonly;
+  return holder;
+}
 
 export const isBase = (type: Type, name: BaseName): boolean => type.kind === 'base' && type.name === name;
 
@@ -106,6 +186,12 @@ export function constantKey(value: ConstantValue): { key: EnumValue; type: BaseN
 
 /** Write a type as a program would. */
 export function describe(type: Type): string {
+  return isReadonly(type) ? `readonly ${describeHeld(type)}` : describeHeld(type);
+}
+
+function describeHeld(type: Type): string {
+  // `readonly` covers everything inside, so it is only written once.
+  const inside = (inner: Type): string => (isReadonly(type) ? describe(asCopied(inner)) : describe(inner));
   switch (type.kind) {
     case 'base':
       return type.name;
@@ -121,16 +207,16 @@ export function describe(type: Type): string {
       return type.name ?? `enum(${[...type.values].map((value) => value.slice(value.indexOf(':') + 1)).join(', ')})`;
     // With an element type that isn't known, such as a type parameter's, only the kind is said.
     case 'array':
-      return type.element.kind === 'unchecked' ? 'an array' : `[${describe(type.element)}]`;
+      return type.element.kind === 'unchecked' ? 'an array' : `[${inside(type.element)}]`;
     case 'map':
-      return type.value.kind === 'unchecked' ? 'a map' : `{${describe(type.value)}}`;
+      return type.value.kind === 'unchecked' ? 'a map' : `{${inside(type.value)}}`;
     case 'set':
-      return type.element.kind === 'unchecked' ? 'a set' : `SET(${describe(type.element)})`;
+      return type.element.kind === 'unchecked' ? 'a set' : `SET(${inside(type.element)})`;
     case 'model':
     case 'entity':
       return type.symbol.name;
     case 'anonymous':
-      return `{ ${[...type.fields].map(([name, field]) => `${name}: ${describe(field)}`).join(', ')} }`;
+      return `{ ${[...type.fields].map(([name, field]) => `${name}: ${inside(field)}`).join(', ')} }`;
     case 'error':
       return type.symbol?.name ?? (type.among === undefined ? 'ERROR' : type.among.map((symbol) => symbol.name).join(' or '));
     case 'result':
@@ -146,7 +232,7 @@ export function describe(type: Type): string {
     case 'stream':
       return type.direction === 'input' ? (type.file === true ? 'an input stream or a FILE' : 'an input stream') : 'an output stream';
     case 'collection':
-      return type.element.kind === 'unchecked' ? 'a collection' : `a collection of ${describe(type.element)}`;
+      return type.element.kind === 'unchecked' ? 'a collection' : `a collection of ${inside(type.element)}`;
     case 'variable':
       return type.name;
   }
@@ -172,6 +258,10 @@ export function typeOf(ref: TypeRef, references: References): Type {
       return { kind: 'map', value: typeOf(ref.valueType, references) };
     case 'setType':
       return { kind: 'set', element: typeOf(ref.elementType, references) };
+    case 'readonlyType': {
+      const type = typeOf(ref.valueType, references);
+      return type.kind === 'variable' ? { ...type, readonly: true } : asReadonly(type);
+    }
     case 'secretType':
       return { kind: 'secret', inner: ref.valueType === undefined ? TEXT : typeOf(ref.valueType, references) };
     case 'pageType': {
@@ -288,7 +378,8 @@ return true;
 return assignable(from.value, to, options);
 }
     if (to.kind === 'unknown') {
-return from.kind !== 'void' && from.kind !== 'error' && !holdsStream(from) && !isSecret(from);
+      // `instanceOf` could narrow it to a type that can be changed (docs/adr/0054-read-only-values.md#unknown).
+      return from.kind !== 'void' && from.kind !== 'error' && !holdsStream(from) && !isSecret(from) && (to.readonly === true || !holdsReadonly(from));
 }
     if (to.kind === 'optional') {
       return from.kind === 'optional' ? assignable(from.inner, to.inner, options) : assignable(from, to.inner, options);
@@ -297,6 +388,10 @@ return from.kind !== 'void' && from.kind !== 'error' && !holdsStream(from) && !i
     if (from.kind === 'optional') {
 return false;
 }
+    // A value that can't be changed can't be used where one that can be is expected (docs/adr/0054-read-only-values.md#passing-values).
+    if (isReadonly(from) && !isReadonly(to)) {
+      return false;
+    }
 
     switch (to.kind) {
       case 'base':
@@ -381,8 +476,9 @@ return false;
         continue;
       }
       // A member can't be an unchecked optional, even for an optional field.
-      const target = field.type.kind === 'optional' ? field.type.inner : field.type;
-      if (!assignable(given, target)) {
+      const type = field.type.kind === 'optional' ? field.type.inner : field.type;
+      // A `readonly` object can hold what can't be changed (docs/adr/0054-read-only-values.md#how-far-it-goes).
+      if (!assignable(given, isReadonly(to) ? asReadonly(type) : type)) {
 return false;
 }
     }
@@ -402,6 +498,9 @@ export type TypeBindings = Map<string, Type>;
  */
 export function substitute(type: Type, bindings: TypeBindings, unbound: 'nothing' | 'bound' = 'nothing'): Type {
   const again = (inner: Type): Type => substitute(inner, bindings, unbound);
+  if (isReadonly(type)) {
+    return asReadonly(substitute(holderOf(type), bindings, unbound));
+  }
   switch (type.kind) {
     case 'variable':
       // To check an argument, a type parameter with no type stands for anything its bound allows.

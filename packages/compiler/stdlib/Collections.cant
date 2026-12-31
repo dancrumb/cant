@@ -7,30 +7,32 @@
 // array, a map or a set of `T`, and `<C: Collection>` stands for one kind of collection, the same
 // wherever `C` appears. The compiler and the editor check this file as the standard library
 // module it declares, so they are allowed here.
+//
+// An action that only reads a collection takes it as `readonly` (docs/adr/0054-read-only-values.md).
 
 // The length of an array, counting slots with no element, or the number of members in a map or a set.
-export action length<T>(coll: Collection<T>): NUMBER
+export action length<T>(coll: readonly Collection<T>): NUMBER
     native "./Collections.js"
 
 // The number of elements a collection holds, skipping an array's slots with no element.
-export action size<T>(coll: Collection<T>): NUMBER
+export action size<T>(coll: readonly Collection<T>): NUMBER
     native "./Collections.js"
 
 // A new collection of `tgt`'s contents followed by `src`'s: for maps, `src`'s value wins where
 // both have a member, and for sets, their union. Neither is changed.
-export action concat<C: Collection>(src: C, tgt: C): C
+export action concat<C: Collection>(src: readonly C, tgt: readonly C): C
     native "./Collections.js"
 
 // The members of `coll`, each converted to text, with `delim` between them.
-export action join<T>(coll: Collection<T>, delim: TEXT): TEXT
+export action join<T>(coll: readonly Collection<T>, delim: TEXT): TEXT
     native "./Collections.js"
 
 // A map's member names, in its stable order.
-export action keys<T>(map: {T}): [TEXT]
+export action keys<T>(map: readonly {T}): [TEXT]
     native "./Collections.js"
 
 // A map's member values, in its stable order.
-export action values<T>(map: {T}): [T]
+export action values<T>(map: readonly {T}): [T]
     native "./Collections.js"
 
 // Add `value` to `set`, unless it is already there.
@@ -42,13 +44,18 @@ export action remove<T>(set: SET(T), value: T): VOID
     native "./Collections.js"
 
 // A new set of the elements in both `first` and `second`.
-export action intersect<T>(first: SET(T), second: SET(T)): SET(T)
+export action intersect<T>(first: readonly SET(T), second: readonly SET(T)): SET(T)
     native "./Collections.js"
 
 // A new set of the elements of `base` that aren't in `exclude`.
-export action difference<T>(base: SET(T), exclude: SET(T)): SET(T)
+export action difference<T>(base: readonly SET(T), exclude: readonly SET(T)): SET(T)
     native "./Collections.js"
 
 // Whether every element of `subset` is also in `superset`.
-export action isSubset<T>(subset: SET(T), superset: SET(T)): BOOLEAN
+export action isSubset<T>(subset: readonly SET(T), superset: readonly SET(T)): BOOLEAN
+    native "./Collections.js"
+
+// A copy of a collection or an object that can be changed. Everything inside it is copied too,
+// except entities and files.
+export action copy<T>(value: readonly T): T
     native "./Collections.js"

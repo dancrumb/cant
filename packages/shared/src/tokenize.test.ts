@@ -563,3 +563,9 @@ test('marks dataStore, affinity and parameters as keywords only in their declara
     ],
   );
 });
+
+test('marks readonly as a keyword only before a type', () => {
+  const kinds = (source: string): string[] => describeTokens(source).filter((token) => token.endsWith(':readonly'));
+  assert.deepEqual(kinds('action A(a: readonly [TEXT], b: {readonly Team}): readonly SET(readonly UNKNOWN)'), Array(4).fill('keyword:readonly'));
+  assert.deepEqual(kinds('action A(readonly: TEXT, b: readonly): VOID\n    body\n        x := [readonly[0], readonly]'), Array(4).fill('identifier:readonly'));
+});
