@@ -1,5 +1,86 @@
 # @dancrumb/cant
 
+## 0.21.0
+
+### Minor Changes
+
+- `cant test` runs a program's test cases, and reports which passed (ADR 0052):
+
+  - With no arguments, it runs every `*.test.cant` file under the current directory. It also takes files, compiled programs and directories, and `--name` chooses test cases by name.
+  - Each test case has its own storage in memory, an empty `@stdin`, and its own `@now` and random numbers. What it writes is shown only if it fails. A program's data stores and secrets stores are never used.
+  - `TestCase` has a new parameter, `secrets`, which gives the secrets that the test case uses, as an object or a constant that holds one.
+
+  The interpreter now also runs `raise`, `assert`, and `@subject` with its predicates: `is`, `can` and roles.
+
+  Some programs behave differently:
+
+  - `@now` keeps the same value for the whole of a trigger's run, as documented. Before, it moved on.
+  - A `Start` trigger's `auth` rule is now applied. If it is false, the program panics rather than running the action.
+  - The compiled program format is now 5, so programs built with an earlier version need building again.
+
+- `cant run` can now change an object's fields, as in `team.name := "Core"` and `delete team.lead` (ADR 0027). An object written without a model, then given for one, is now the same object, so the caller sees the changes, and objects in a named list are given their model and defaults too. A named object given for a map now runs, and is a copy. `delete team["name"]` on a required field is now a compile-time error, and so is an assignment such as `team.scores[i] := 1` in an action that doesn't list `IndexBeforeStart`. The actions of `cant::Collections` now give back the same objects they were given, rather than copies.
+
+- Objects can hold arrays, sets, maps and entities when a program runs. Before, a program that put one in an object's field stopped with a panic.
+
+  - A secret whose type is a model, and a stored entity's fields, can hold them too, at any depth.
+  - As text, an object writes a collection in one of its fields as `collection` (ADR 0011).
+
+- Programs can store entities, and find, change and remove them (ADRs 0050 and 0051):
+
+  - `dataStore Main from "./postgres.js"` declares somewhere to keep entities: a function that a JavaScript file exports, or a store that a module exports. Its `parameters` are given to the function, and can `reveal` a secret. An entity says which store holds it with `affinity Main`. No store is built in yet.
+  - `pageOf User where active == true orderBy name offset 40 size 20` gives a `PAGE(User)`, with the entities in `items` and how many match in `total`. `single User where email == email` gives one, or `NotFound`.
+  - `create`, `update` and `delete` store an entity, store its changes, and remove it. On a line of its own, each must have all of its errors listed in `raises` or ignored.
+  - Navigation fields can be read, and changed from either end, and relations' cardinalities are checked. `cant::Errors` has two new errors, `NotFound` and `Duplicate`.
+
+  Every data store is initialized before any trigger runs, and closed when the program ends. If any can't be initialized, the program doesn't start, and every problem is reported.
+
+  Also, the interpreter now runs `pass` and conversions of values to enums, and `Collections::add` and `remove` change the set they are given. Before, they left it unchanged.
+
+  Some programs need changes:
+
+  - `PAGE` is now reserved, so a program can't use it as a name.
+  - If one end of a relation has an `affinity`, the other must too. So must a program's subject and membership entities, if it has an `HttpRequest` trigger.
+  - An action that changes a relationship through another field, as in `task.owner.team := team`, must list or ignore `CardinalityViolation`, as one that does so through a name already had to.
+  - The compiled program format is now 4, so programs built with an earlier version need building again.
+
+- Programs can answer HTTP requests (ADR 0053):
+
+  - A trigger on `HttpRequest` has an `endpoint`, such as `endpoint GET /todos/{id}`. Its arguments can use `@request.path`, `@request.query` and `@request.body`, and the action's parameters say what the body must hold. A request that doesn't fit gets a 400 that lists every problem.
+  - A parameter that is an entity can take a path parameter, as in `todo := @request.path.id`. The entity with that `@id` is loaded first, and the reply is 404 if there isn't one.
+  - The reply is what the action returns, as JSON. `statusCode`, `body` and `responseHeaders` change that, and `errors` gives a status to each error that clients should be told about. Any other error is a 500 that says nothing more.
+  - `cant run` listens on `http://127.0.0.1:3000` until it is stopped, or on another `--port` (or `PORT`) and `--host`.
+
+  Requests can't be authenticated yet, so `@subject` is always `@anonymous`. Don't serve a program to a network you don't trust.
+
+  Also, an action can now use an optional parameter that has no default and was left out. An empty optional passed to a parameter with a default now gives the default, where before the parameter held nothing.
+
+  The compiled program format is now 6, so programs built with an earlier version need building again.
+
+- `cant run` can now read by index, as in `scores[-1]` and `prices["apples"]`, and change arrays and maps, as in `scores[0] := 10` and `delete prices.apples` (ADR 0021).
+
+- Constants can hold arrays, maps and sets, and values can be `readonly` (ADR 0054). `readonly` before a type, as in `regions: readonly [TEXT]`, means that nothing can be changed through it, including what is inside. A constant that holds a collection or an object is always `readonly`, and every use of it gives the same one, so `regions == regions` is `true`. The new `Collections::copy` gives a copy that can be changed, and the standard library's actions that only read a collection take a `readonly` one. A base value in a constant, a test case's `subject` or its `secrets` is converted to the enum that is expected, and one that isn't a member is a compile-time error. Some programs need a change: an action that is given a constant object must take it as `readonly`, or be given a copy. The compiled program format is now 7.
+
+- A program can read a stored entity's identifier, as in `task.@id` (ADR 0024). It is a `TEXT`, which the entity's data store chooses, so a program can't change it.
+
+- Programs can use secrets, such as API keys, without holding them in their source (ADR 0049):
+
+  - `secretsStore Vault from "./vault.js"` declares where secrets come from: a JavaScript file, or a store that a module exports. The new `cant::Secrets` module exports `Environment`, which reads environment variables.
+  - `secret KEY from Vault` declares a secret, which is `TEXT` unless it has another type, as in `secret LOGIN: DbLogin from Vault`. If the type is a model, the store holds it as JSON.
+  - `SECRET(T)` is the type of a secret, and `SECRET` alone means `SECRET(TEXT)`. The compiler rejects writing one as text, comparing it, or putting it in an object or a collection. `reveal` gives the value it holds.
+
+  Every secret is read before any trigger runs. If any can't be, the program doesn't start, and every problem is reported.
+
+  `SECRET` and `reveal` are now reserved, so a program can't use them as names. The compiled program format is now 3, so programs built with an earlier version need building again.
+
+- A collection that something else holds can no longer be used as one of a wider type, such as a `[TEXT]` as a `[UNKNOWN]`, or a list of enum values as a `[TEXT]`, since a value that doesn't fit could be put in it (ADR 0055). Take it as `readonly`, write it in place, or give a copy, made with `Collections::copy`. The same goes for a named object given as a model with a wider field. Narrowing with `instanceOf` to a collection type now gives a `readonly` one. An enum value is now an instance of its value type when the program runs, and a value of an enum's value type is an instance of the enum if it is one of its values.
+
+### Patch Changes
+
+- Updated dependencies:
+  - @dancrumb/cant-compiler@0.21.0
+  - @dancrumb/cant-interpreter@0.21.0
+  - @dancrumb/cant-shared@0.21.0
+
 ## 0.20.0
 
 ### Minor Changes
