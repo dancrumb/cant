@@ -197,6 +197,11 @@ export class Entities {
     return only ?? NOTHING;
   }
 
+  /** Whether a program can reach a field of an entity by this name. */
+  hasField(entity: EntityValue, name: string): boolean {
+    return this.navigation(entity.entity, name) !== undefined || Object.hasOwn(this.type(entity.entity).entity.exposed, name);
+  }
+
   /** Whether a member of an entity is a navigation field that reaches many entities, which `add` and `remove` change. */
   isToMany(entity: EntityValue, name: string): boolean {
     const navigation = this.navigation(entity.entity, name);

@@ -37,6 +37,6 @@ These are the ones you're most likely to meet:
 | `FractionalModulo` | You use `%` on a number that isn't whole |
 | `InvalidEnumValue` | You pass or return a value that isn't one of an enum's choices, and the compiler couldn't tell |
 
-The module also has `IndexBeforeStart`, `DefaultUnavailable`, `RequiredField`, `UnknownField` and `CardinalityViolation`. They come from parts of the language that [don't run yet](/reference/current-limits).
+The module also has `IndexBeforeStart`, for giving a value to a position [before the start of an array](/language/collections#index-and-change-a-collection), and `CardinalityViolation` and `DefaultUnavailable`, which can come from [stored entities](/language/stored-entities). `RequiredField` and `UnknownField` come from changing an object's fields, which [doesn't run yet](/reference/current-limits).
 
 For how to deal with errors, see [Errors](/language/errors).

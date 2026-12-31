@@ -200,10 +200,6 @@ sale, new; sale
 
 ## Index and change a collection
 
-<Warning>
-`cant check` accepts the code in this section, but the interpreter in 0.20.0 can't run it. The program panics when it reaches it.
-</Warning>
-
 Read an array's element by its position, starting at 0. A negative index counts from the end. The result is optional, because the position might be past the end:
 
 ```cant
@@ -221,4 +217,12 @@ action Restock(stock: {NUMBER}): VOID
         delete stock.apples
 ```
 
-Until these run, use `for` to go through an array, and `concat` to add to one.
+`delete` empties an array's slot and leaves the elements after it where they are, so `for` skips that slot, and `Collections::length` still counts it. Use `Collections::size` to count only the elements. Giving a value to a position past the end makes the array longer, with empty slots in between. To add one element at the end, use the array's length:
+
+```cant add-score.cant
+action AddScore(scores: [NUMBER], score: NUMBER): VOID raises IndexBeforeStart
+    body
+        scores[Collections::length(scores)] := score
+```
+
+A negative position before the start has no slot to change, so that assignment raises `IndexBeforeStart`. When the compiler can't tell that the position is 0 or more, as here, list the error in `raises` with `cant::Errors` imported, or put `ignore` before the assignment.

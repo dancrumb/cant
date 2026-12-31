@@ -791,8 +791,19 @@ class Interpreter {
       case 'delete': {
         const { target } = statement;
         const object = await this.evaluate(target.object, frame);
+        if (object.kind === 'array' || object.kind === 'map') {
+          // The value is worked out before anything changes, since doing so can change the collection.
+          const key = target.type === 'member' ? target.name : await this.evaluate(target.index, frame);
+          const value = statement.type === 'assign' ? await this.evaluate(statement.value, frame) : undefined;
+          const result = this.change(object, key, value, target.position);
+          if (result.kind === 'raised' && !statement.ignored) {
+            throw new Deferral(result);
+          }
+          return undefined;
+        }
         if (object.kind !== 'entity' || target.type !== 'member') {
-          throw new Panic(`The interpreter can only run ${statement.type} statements on an entity's fields so far.`, statement.position);
+          const what = object.kind === 'entity' ? "an entity's fields by index" : object.kind === 'object' ? "an object's fields" : `what is in a ${object.kind}`;
+          throw new Panic(`The interpreter can't ${statement.type === 'assign' ? 'change' : 'clear'} ${what} yet.`, statement.position);
         }
         const result =
           statement.type === 'assign'
@@ -1023,6 +1034,10 @@ class Interpreter {
       }
       case 'member':
         return this.member(await this.evaluate(expression.object, frame, fields), expression.name, expression.position);
+      case 'index': {
+        const object = await this.evaluate(expression.object, frame, fields);
+        return this.element(object, await this.evaluate(expression.index, frame, fields), expression.position);
+      }
       case 'unary':
         if (expression.operator === 'ignore') {
           // The result keeps its error, which panics if the program uses it (docs/adr/0023-error-handling.md).
@@ -1307,6 +1322,70 @@ class Interpreter {
         break;
     }
     throw new Panic(`A ${value.kind} has no member ${name}.`, position);
+  }
+
+  /**
+   * What `value[index]` reaches (docs/adr/0021-collections.md, 0027): an array's element, or the
+   * member of a map, an object or an entity that the index names. It is `NOTHING` if there isn't one.
+   */
+  private async element(value: RuntimeValue, index: RuntimeValue, position: SourcePosition): Promise<RuntimeValue> {
+    switch (value.kind) {
+      case 'array':
+        return value.elements[slotOf(value.elements, index, position)] ?? NOTHING;
+      case 'map':
+      case 'object':
+        return this.member(value, this.text(index, position), position);
+      case 'entity': {
+        const name = this.text(index, position);
+        return this.entities.hasField(value, name) ? this.member(value, name, position) : NOTHING;
+      }
+      default:
+        throw new Panic(`A ${value.kind} can't be indexed.`, position);
+    }
+  }
+
+  /**
+   * Give an array's element or a map's member a value, or, with no value, delete it
+   * (docs/adr/0021-collections.md#changing-collections). It gives an error if it can't.
+   */
+  private change(collection: Extract<RuntimeValue, { kind: 'array' | 'map' }>, key: RuntimeValue | string, value: RuntimeValue | undefined, position: SourcePosition): RuntimeValue {
+    if (collection.kind === 'map') {
+      const { members } = collection;
+      const name = typeof key === 'string' ? key : this.text(key, position);
+      const at = members.findIndex(([member]) => member === name);
+      if (value === undefined) {
+        if (at !== -1) {
+          members.splice(at, 1);
+        }
+      } else if (at === -1) {
+        members.push([name, value]);
+      } else {
+        // A new pair, since a copy of the map can share the old one.
+        members[at] = [name, value];
+      }
+      return NOTHING;
+    }
+    if (typeof key === 'string') {
+      throw new Panic(`An array has no member ${key}.`, position);
+    }
+    const { elements } = collection;
+    const slot = slotOf(elements, key, position);
+    if (value === undefined) {
+      // The slot stays, with no element, so later elements keep their indexes.
+      if (slot >= 0 && slot < elements.length) {
+        elements[slot] = undefined;
+      }
+      return NOTHING;
+    }
+    if (slot < 0) {
+      return builtInError('IndexBeforeStart');
+    }
+    if (slot >= MOST_SLOTS) {
+      throw new Panic(`An array can't have an element at index ${String(slot)}. Its last possible index is ${String(MOST_SLOTS - 1)}.`, position);
+    }
+    // Past the end, this leaves the slots between with no element.
+    elements[slot] = value;
+    return NOTHING;
   }
 
   /** A prefix operator's value (docs/adr/0019-operators.md). */
@@ -1598,6 +1677,22 @@ class Interpreter {
 }
 
 const copiesOf = (members: [string, RuntimeValue][]): [string, RuntimeValue][] => members.map(([name, value]) => [name, copyOf(value)]);
+
+/** The most slots an array can have, which is the most a JavaScript array can. */
+const MOST_SLOTS = 2 ** 32 - 1;
+
+/**
+ * The slot of an array that an index is for (docs/adr/0021-collections.md#arrays): truncated
+ * towards zero, and counted from the end when it is negative. It can be outside the array.
+ */
+function slotOf(elements: readonly unknown[], index: RuntimeValue, position: SourcePosition): number {
+  const number = operandOf(index);
+  if (number?.kind !== 'number') {
+    throw new Panic(`An array's index must be a NUMBER, not a ${index.kind}.`, position);
+  }
+  const whole = Math.trunc(number.value);
+  return whole < 0 ? elements.length + whole : whole;
+}
 
 /** A value that an object is given as a member, which can be any that a field's type can be. */
 function held(value: RuntimeValue, position: SourcePosition): RuntimeValue {
