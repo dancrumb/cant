@@ -234,6 +234,29 @@ test('reports a collection that something readonly could be put in, though somet
   assert.deepEqual(codes(values, ['Deep(deep := [[names], rows])']), ['type-mismatch 1']);
 });
 
+test("rejects a named object for a model whose fields are readonly, when its own aren't", () => {
+  const source = (parameter: string, argument: string): string[] => [
+    'import cant::Collections',
+    'model Team',
+    '    tags: readonly [TEXT]',
+    `action Use(team: ${parameter}): VOID`,
+    '    body',
+    '        Use(team)',
+    'action Main(names: [TEXT], fixed: readonly [TEXT]): VOID',
+    '    body',
+    '        mine := { tags := names }',
+    '        held := { tags := fixed }',
+    `        Use(team := ${argument})`,
+  ];
+  const found = (parameter: string, argument: string): string[] =>
+    checkProgram('/app/main.cant', { readFile: (path) => (path === '/app/main.cant' ? [...source(parameter, argument), ''].join('\n') : undefined) }).diagnostics.map(({ code }) => code);
+  assert.deepEqual(found('Team', 'mine'), ['type-mismatch']);
+  assert.deepEqual(found('readonly Team', 'mine'), []);
+  assert.deepEqual(found('Team', 'held'), []);
+  assert.deepEqual(found('Team', '{ tags := names }'), []);
+  assert.deepEqual(found('Team', 'Collections::copy(mine)'), []);
+});
+
 test('lets a collection written in place, a copy, or a readonly one hold what is readonly', () => {
   assert.deepEqual(
     codes('names: [TEXT], fixed: readonly [TEXT], rows: [[TEXT]], byName: {[TEXT]}', [

@@ -7,8 +7,6 @@ The compiler is ahead of the interpreter. `cant check` accepts everything on thi
 
 | You can't run | Do this for now |
 | --- | --- |
-| Changing an object's fields: `team.name := "Core"`, `delete team.lead` | Make a new object. You can change the [collections](/language/collections#index-and-change-a-collection) an object holds, and a [stored entity](/language/stored-entities)'s fields. |
-| Naming a map, as in `stock := { apples := 3 }`, then passing it as a map | Write the braces in the call itself |
 | A `FILE` in a stored entity | Store its address as `TEXT` |
 | Triggers other than `Start`, `HttpRequest` and `TestCase` | A program with one doesn't start, but you can still [test](/language/testing) it |
 | Actions written in TypeScript, with `native` | None yet |
@@ -18,7 +16,7 @@ The compiler is ahead of the interpreter. `cant check` accepts everything on thi
 A message that starts like this means you've reached one of these limits, not that your code is wrong:
 
 ```text
-panic: The interpreter can't change an object's fields yet.
+panic: The interpreter can't call native actions yet, such as Resize.
 ```
 
 Newer versions run more of the language, so check for an update with `npm install -g @dancrumb/cant@latest`.

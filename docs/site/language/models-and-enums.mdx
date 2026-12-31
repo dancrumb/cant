@@ -67,9 +67,44 @@ trigger Main on Start
 
 Two models with the same fields are still different types, so you can't pass one where the other is expected.
 
-<Note>
-In 0.20.0, the interpreter can't change a model value's field after the value is made.
-</Note>
+## Change an object
+
+Give a field a new value with `:=`, and clear an optional field with `delete`. A field with a default goes back to it. Everything that holds the object sees the change, including the action that passed it:
+
+```cant promote.cant
+import IO
+
+model Person
+    name: TEXT
+    nickname?: TEXT
+    role?: TEXT := "member"
+
+action Promote(person: Person): VOID
+    body
+        person.name := "Dr ${person.name}"
+        person.role := "lead"
+        IO::write("${person}\n")
+        delete person.role
+        IO::write("${person}\n")
+
+action Main(): VOID
+    body
+        ada := { name := "Ada" }
+        Promote(person := ada)
+        IO::write("${ada.name}\n")
+
+trigger Main on Start
+```
+
+```text Output
+name: Dr Ada, role: lead
+name: Dr Ada, role: member
+Dr Ada
+```
+
+A constant can't be changed, and nor can an object that an action takes as [`readonly`](/language/collections#promise-not-to-change-a-collection). Use `Collections::copy` to get one you can change.
+
+When you name an object and pass it as a map, such as `{NUMBER}`, the action gets a copy, so its changes don't reach your object.
 
 ## Enums
 

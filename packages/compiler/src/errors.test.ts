@@ -317,6 +317,28 @@ test('checks division and modulo, with constant divisors', () => {
   );
 });
 
+test('treats a literal name in an object as the field it names, and checks collections inside values', () => {
+  assert.deepEqual(
+    problems(
+      'import cant::Errors',
+      'model Team',
+      '    name: TEXT',
+      '    level?: NUMBER := 1',
+      '    scores: [NUMBER]',
+      'action A(team: Team, i: NUMBER, field: TEXT): VOID',
+      '    body',
+      '        delete team["level"]',
+      '        delete team["name"]',
+      '        delete team["nope"]',
+      '        team.scores[i] := 1',
+      '        ada := { name := "Ada" }',
+      '        ada[field] := "x"',
+      '        delete ada[field]',
+    ),
+    ['delete-required 9:21', 'unknown-field 10:21', 'undeclared-error 11:21', 'undeclared-error 13:13', 'undeclared-error 14:20'],
+  );
+});
+
 test('requires raises for errors from statements, unless they are ignored', () => {
   assert.deepEqual(
     problems(

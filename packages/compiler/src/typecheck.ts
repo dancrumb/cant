@@ -31,7 +31,7 @@ import { error, type Diagnostic } from "./diagnostic.ts";
 import { ConstantValues } from "./evaluate.ts";
 import { hasAffinity } from "./dataStores.ts";
 import { exposedFields, isSingle, type NavigationField } from "./entities.ts";
-import { HTTP_SOURCE, itemName, numberOf, requestPart } from "./http.ts";
+import { HTTP_SOURCE, itemName, literalText, numberOf, requestPart } from "./http.ts";
 import type { LoadedProgram, Module, ModuleSymbol } from "./modules.ts";
 import type { References } from "./resolve.ts";
 import { secretsNamed, unreadablePart } from "./secrets.ts";
@@ -205,6 +205,8 @@ export interface TypeRecord {
   requestModels: Map<Expression, ModuleSymbol>;
   /** The fields of named models, as the type checker reads them. */
   modelFields: ModelFields;
+  /** The fields of an object or an entity, and which can't be cleared, or `undefined` for any other type. */
+  fieldsOf: (type: Type) => ReadonlyMap<string, { type: Type; required: boolean }> | undefined;
 }
 
 export function checkTypes(program: ResolvedProgram): {
@@ -236,6 +238,7 @@ export function checkTypes(program: ResolvedProgram): {
       requests: shared.requests,
       requestModels: shared.requestModels,
       modelFields: shared.modelFields,
+      fieldsOf: shared.fieldsOf,
     },
   };
 }
@@ -288,6 +291,42 @@ class SharedTypes {
       this.models.set(model, fields);
     }
     return fields;
+  };
+
+  /**
+   * The fields of an object or an entity. One is `required` if it can't be cleared: it isn't
+   * optional, and has no default to be set back to (docs/adr/0027-object-shapes.md#fixed-fields).
+   */
+  readonly fieldsOf = (
+    type: Type,
+  ): ReadonlyMap<string, { type: Type; required: boolean }> | undefined => {
+    switch (type.kind) {
+      case "model":
+        return this.modelFields(type.declaration);
+      case "anonymous":
+        return new Map(
+          [...type.fields].map(([name, field]) => [
+            name,
+            { type: field, required: field.kind !== "optional" },
+          ]),
+        );
+      case "entity":
+        return new Map(
+          [...this.entityFields(type.symbol, type.declaration)].map(
+            ([name, field]) => [
+              name,
+              {
+                type: field,
+                required:
+                  field.kind !== "optional" &&
+                  !this.entityFieldHasDefault(type.declaration, name),
+              },
+            ],
+          ),
+        );
+      default:
+        return undefined;
+    }
   };
 
   /** The model an entity is made of (docs/adr/0022-entities.md). */
@@ -1629,57 +1668,74 @@ class TypeChecker {
     this.rejectReadOnly(target);
     const expected = slot.kind === "optional" ? slot.inner : slot;
     this.expectValue(value, expected, facts, "The value", false);
-    this.statementErrors(target, facts, ignored, "assign");
+    this.statementErrors(target, ignored, "assign");
   }
 
   /** `delete` clears an optional field, or removes a member or element (docs/adr/0021-collections.md, 0027). */
   private delete(target: Expression, facts: Facts, ignored: boolean): void {
-    if (target.type !== "member") {
+    if (target.type !== "member" && target.type !== "index") {
       this.value(target, facts);
-      this.rejectReadOnly(target);
-      this.statementErrors(target, facts, ignored, "delete");
       return;
     }
-    const object = this.value(target.object, facts).type;
-    if (this.rejectReadOnly(target)) {
-      return;
-    }
-    const field = this.memberOf(
-      object,
-      target.property,
-      target.object.position,
-    );
-    if (
-      (object.kind === "model" ||
-        object.kind === "entity" ||
-        object.kind === "anonymous") &&
-      field.kind !== "optional" &&
-      field.kind !== "unchecked"
-    ) {
-      // A field with a default is set back to its default, so it can be deleted.
-      const hasDefault =
-        object.kind === "model"
-          ? object.declaration.fields.some(
-              (candidate) =>
-                candidate.name.value === target.property.value &&
-                candidate.defaultValue !== undefined,
-            )
-          : object.kind === "entity" &&
-            this.shared.entityFieldHasDefault(
-              object.declaration,
-              target.property.value,
-            );
-      if (!hasDefault) {
-        this.report(
-          error(
-            "delete-required",
-            `${target.property.value} is a required field, so it can't be deleted. \`delete\` only clears optional fields.`,
-            target.property.position,
-          ),
-        );
+    if (target.type === "member") {
+      const object = this.value(target.object, facts).type;
+      if (this.rejectReadOnly(target)) {
+        return;
+      }
+      // This reports a field that there isn't.
+      this.memberOf(object, target.property, target.object.position);
+    } else {
+      this.value(target, facts);
+      if (this.rejectReadOnly(target)) {
+        return;
       }
     }
-    this.statementErrors(target, facts, ignored, "delete");
+    const object = this.usedType(target.object);
+    const named = this.namedField(target);
+    const field =
+      object === undefined || named === undefined
+        ? undefined
+        : this.shared.fieldsOf(object)?.get(named.name);
+    if (
+      named !== undefined &&
+      field?.required === true &&
+      field.type.kind !== "unchecked"
+    ) {
+      this.report(
+        error(
+          "delete-required",
+          `${named.name} is a required field, so it can't be deleted. \`delete\` only clears optional fields.`,
+          named.position,
+        ),
+      );
+    }
+    this.statementErrors(target, ignored, "delete");
+  }
+
+  /**
+   * The member that an assignment or `delete` names, if the compiler can tell: `.name`, or a
+   * literal name in an object or an entity, which works exactly like it
+   * (docs/adr/0027-object-shapes.md). The target has been checked.
+   */
+  private namedField(
+    target: Expression,
+  ): { name: string; position: Position } | undefined {
+    if (target.type === "member") {
+      return {
+        name: target.property.value,
+        position: target.property.position,
+      };
+    }
+    if (target.type !== "index") {
+      return undefined;
+    }
+    const name = literalText(target.index);
+    const object = this.usedType(target.object);
+    return name === undefined ||
+      object === undefined ||
+      this.shared.fieldsOf(object) === undefined
+      ? undefined
+      : { name, position: target.index.position };
   }
 
   /**
@@ -1747,15 +1803,11 @@ class TypeChecker {
    */
   private statementErrors(
     target: Expression,
-    facts: Facts,
     ignored: boolean,
     kind: "assign" | "delete",
   ): void {
     if (target.type === "index") {
-      const object = this.peek(target.object, facts);
-      const literalName =
-        target.index.type === "string" &&
-        target.index.parts.every((part) => part.type === "text");
+      const object = this.usedType(target.object) ?? UNCHECKED;
       if (object.kind === "array" && kind === "assign") {
         const index = this.constantNumber(target.index);
         if (index === undefined || index < 0) {
@@ -1767,10 +1819,8 @@ class TypeChecker {
           );
         }
       }
-      if (
-        (object.kind === "model" || object.kind === "entity") &&
-        !literalName
-      ) {
+      const fields = this.shared.fieldsOf(object);
+      if (fields !== undefined && literalText(target.index) === undefined) {
         if (kind === "assign") {
           this.requireRaised(
             "UnknownField",
@@ -1778,7 +1828,7 @@ class TypeChecker {
             ignored,
             "assigning to a field named by an expression",
           );
-        } else {
+        } else if ([...fields.values()].some(({ required }) => required)) {
           this.requireRaised(
             "RequiredField",
             target.index.position,
@@ -1786,13 +1836,32 @@ class TypeChecker {
             "deleting a field named by an expression",
           );
         }
+        // The index can name a navigation field, which changes a relationship.
+        if (
+          object.kind === "entity" &&
+          [...this.shared.navigationOf(object.symbol)].some(
+            ([, field]) =>
+              kind === "assign" || needsOne(field.nearCardinality),
+          )
+        ) {
+          this.requireRaised(
+            "CardinalityViolation",
+            target.index.position,
+            ignored,
+            "changing a relationship",
+          );
+        }
       }
     }
-    if (target.type === "member") {
+    const named = this.namedField(target);
+    if (
+      named !== undefined &&
+      (target.type === "member" || target.type === "index")
+    ) {
       const object = this.usedType(target.object);
       const navigation =
         object?.kind === "entity"
-          ? this.shared.navigationOf(object.symbol).get(target.property.value)
+          ? this.shared.navigationOf(object.symbol).get(named.name)
           : undefined;
       // Clearing a relationship only breaks one if the far end needs to have this entity.
       if (
@@ -1801,7 +1870,7 @@ class TypeChecker {
       ) {
         this.requireRaised(
           "CardinalityViolation",
-          target.property.position,
+          named.position,
           ignored,
           "changing a relationship",
         );

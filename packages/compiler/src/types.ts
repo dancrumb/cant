@@ -540,11 +540,40 @@ return false;
       if (!assignable(given, isReadonly(to) ? asReadonly(type) : type)) {
 return false;
 }
+      // The model could put a `readonly` value in a field that whoever wrote the object can change.
+      if (gainsReadonly(from, to, given, type)) {
+        return false;
+      }
     }
     return [...from.fields.keys()].every((name) => fields.has(name));
   };
 
   return assignable;
+}
+
+/**
+ * Whether a value of one type, used as another, has to be told what it is: an object written
+ * without a model as an object of one, or any object as a map, or a collection of either
+ * (docs/adr/0027-object-shapes.md).
+ */
+export function needsShape(from: Type, to: Type): boolean {
+  if (from.kind === 'optional') {
+    return needsShape(from.inner, to);
+  }
+  if (to.kind === 'optional') {
+    return needsShape(from, to.inner);
+  }
+  switch (to.kind) {
+    case 'model':
+      return from.kind === 'anonymous';
+    case 'map':
+      return from.kind === 'anonymous' || from.kind === 'model' || (from.kind === 'map' && needsShape(from.value, to.value));
+    case 'array':
+    case 'set':
+      return from.kind === to.kind && needsShape(from.element, to.element);
+    default:
+      return false;
+  }
 }
 
 /** What each type parameter of a call stands for, by name (docs/adr/0043-standard-library-generics.md). */

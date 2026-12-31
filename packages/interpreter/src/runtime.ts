@@ -1,5 +1,6 @@
 import { CantDuration, type Contents } from '@dancrumb/cant-native';
 import type { BaseValue, EnumValue, SourcePosition, SymbolId } from '@dancrumb/cant-shared';
+import { origins, sameShared } from './sharing.ts';
 
 /** The values a program has while it runs, and the ways it can stop. */
 
@@ -148,7 +149,7 @@ export function equal(left: RuntimeValue, right: RuntimeValue): boolean {
   if ('value' in left && 'value' in right) {
     return left.kind === right.kind && left.value === right.value;
   }
-  return left === right;
+  return sameShared(left, right);
 }
 
 /**
@@ -188,8 +189,30 @@ export function copyOf(value: RuntimeValue, copied = new Map<RuntimeValue, Runti
       for (const [name, member] of value.members) {
         members.push([name, copyOf(member, copied)]);
       }
+      const origin = value.kind === 'object' ? origins.get(value) : undefined;
+      if (origin !== undefined && copy.kind === 'object') {
+        const again = (values: ReadonlyMap<string, RuntimeValue>): Map<string, RuntimeValue> =>
+          new Map([...values].map(([name, held]) => [name, copyOf(held, copied)]));
+        origins.set(copy, { fields: origin.fields, made: again(origin.made), defaults: again(origin.defaults) });
+      }
       return copy;
     }
+    default:
+      return value;
+  }
+}
+
+/** A value that an object is given as a member, which can be any that a field's type can be. */
+export function held(value: RuntimeValue, position: SourcePosition | undefined): RuntimeValue {
+  switch (value.kind) {
+    case 'stream':
+    case 'nothing':
+    case 'secret':
+      throw new Panic(`An object can't hold a ${value.kind}.`, position);
+    case 'raised':
+      throw new Panic("An object can't hold an error.", position);
+    case 'anonymous':
+      throw new Panic("An object can't hold @subject.", position);
     default:
       return value;
   }

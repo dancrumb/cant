@@ -276,6 +276,8 @@ An action's body, defaults, trigger arguments, `auth` rules and assertions are h
 - **What the types decide is explicit.** The compiler adds nodes for what happens at runtime because of a type, rather than leaving the interpreter to work it out:
   - `construct`, which makes an object value into an object of a model, filling in defaults ([ADR 0027](0027-object-shapes.md));
   - `copyToMap`, which makes a new map from the fields of an object of a named model, where one is given for a `{UNKNOWN}` ([ADR 0027](0027-object-shapes.md));
+  - `shape`, which uses a value that is, or holds, an anonymous model as a type that says more about it: as an object of a model, which stays the same object, or as a map, which is a copy ([ADR 0027](0027-object-shapes.md));
+  - for an assignment or a `delete` whose field is named by an expression, the fields it can name, with their types, and whether each is required ([ADR 0027](0027-object-shapes.md));
   - `toEnum`, which checks a value against an enum's values, where a value of its value type is given for an enum ([ADR 0013](0013-enums.md));
   - `unwrap`, where the value of a result that may hold an error is used without being checked. If it holds one, the action ends with that error, or, if the node is marked `ignored`, the program panics ([ADR 0023](0023-error-handling.md));
   - the errors that a call on its own line defers, which end the action if the call gives one ([ADR 0023](0023-error-handling.md));

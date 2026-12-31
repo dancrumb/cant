@@ -101,11 +101,11 @@ Register(customer := { name := "Ada", age := "thirty-six" })   // compile-time e
 Register(customer := { name := "Ada", age := 36, shoeSize := 9 })  // compile-time error: Customer has no shoeSize
 ```
 
-An anonymous model can also be used where a map `{T}` is expected, when all its members have values of type `T` ([ADR 0021](0021-collections.md)). Any value can be used where an `UNKNOWN` is expected ([ADR 0033](0033-unknown-type.md)), so an anonymous model whose members have values of different types, such as `{ name := "Ada", age := 36 }`, can be used where a `{UNKNOWN}` is expected.
+An anonymous model can also be used where a map `{T}` is expected, when all its members have values of type `T` ([ADR 0021](0021-collections.md)). Any value can be used where an `UNKNOWN` is expected ([ADR 0033](0033-unknown-type.md)), so an anonymous model whose members have values of different types, such as `{ name := "Ada", age := 36 }`, can be used where a `{UNKNOWN}` is expected. It is given as a **copy**, unless it is written in place, as in `Describe(data := { name := "Ada" })`, where nothing else holds it.
 
-An object of a named model can be used where a `{UNKNOWN}` is expected too, but not where a map of any other type is, since a model's fields are typed by its declaration rather than by the values the object holds. It is given as a **copy**: a new map whose members are the object's fields that have values, each with its value. A field that is optional and empty isn't a member of the map. The copy is shallow, so a field that holds a collection or another object gives the map that same collection or object.
+An object of a named model can be used where a `{UNKNOWN}` is expected too, but not where a map of any other type is, since a model's fields are typed by its declaration rather than by the values the object holds. It is given as a copy too: a new map whose members are the object's fields that have values, each with its value. A field that is optional and empty isn't a member of the map. The copy is shallow, so a field that holds a collection or another object gives the map that same collection or object.
 
-It is a copy because a map can be changed in ways a model can't: a member can be given a value of any type, deleted or added ([ADR 0021](0021-collections.md)). If the map were the object itself, changing it could leave the object without a required field, with a field of the wrong type, or with a field its model doesn't have. So changing the map never changes the object, and changing the object after the copy is made never changes the map:
+Both are copies because a map can be changed in ways an object can't: a member can be given a value of any type, deleted or added ([ADR 0021](0021-collections.md)). If the map were the object itself, changing it could leave the object without a required field, with a field of the wrong type, or with a field it doesn't have. So changing the map never changes the object, and changing the object after the copy is made never changes the map:
 
 ```cant
 action Describe(data: {UNKNOWN}): VOID
@@ -129,6 +129,15 @@ ada := { name := "Ada", age := 36 }
 SetNickname(customer := ada)  // valid: ada matches Customer
 ada.nickname                  // compile-time error: ada has no nickname member
 ```
+
+What a model adds to an anonymous model is kept for that model, so that an object always fits its type wherever it is used:
+
+- **Fields it was written with** are shared. A change to `customer.name` is a change to `ada.name`, and the other way round.
+- **Fields it left out**, and their defaults, belong to the object as that model. Passing `ada` as a `Customer` again finds the `nickname` it was given, but passing it as another model with a `nickname` doesn't, and converting `ada` to text doesn't include it. So using a constant as a model never changes the constant.
+- **Clearing a field it was written with**, with `delete customer.nickname`, clears it as a `Customer` only. `ada.nickname` keeps its value, since its type says it always has one. Giving the field a value again changes both.
+- It is the same object throughout, so `customer == ada` is `true`.
+
+The same goes for anonymous models inside a collection or another object, such as `teams := [{ name := "Core" }]` given for a `[Team]`: they become `Team`s there, and the array and each object in it are still shared.
 
 ### Reading fields
 
@@ -154,9 +163,10 @@ Since objects are passed by reference, every name that holds the object sees the
 An object of a model always has exactly the model's fields. Fields cannot be added to it or removed from it at runtime, as members can be added to and deleted from a map ([ADR 0021](0021-collections.md)):
 
 - `delete` does not remove a field. Applied to an optional field, as in `delete customer.nickname`, it **clears** the field: the field stays, but has no value, so reading it gives an empty `T?`. This is the only way to empty an optional field, since `NOTHING` cannot be assigned ([ADR 0014](0014-optionals.md)).
-- When a cleared optional field has a default, it is set back to its default instead, so it still has a value.
-- Applying `delete` to a required field is a compile-time error, or, when the field is named by an expression and the compiler cannot tell which field it is, raises the built-in error `RequiredField` at runtime ([ADR 0023](0023-error-handling.md)).
+- When a cleared optional field has a default, it is set back to its default instead, so it still has a value. If the object was made with a value for the field, its default is only worked out when it is first cleared, from the values that the object's fields had when it was made.
+- Applying `delete` to a required field is a compile-time error, or, when the field is named by an expression and the compiler cannot tell which field it is, raises the built-in error `RequiredField` at runtime ([ADR 0023](0023-error-handling.md)). Deleting a field that the object doesn't have, named by an expression, does nothing, as on a map ([ADR 0021](0021-collections.md)).
 - Assigning to a field the model does not have, such as `customer.shoeSize := 9`, is a compile-time error. When the field is named by an expression, as in `customer[name] := value`, and the compiler cannot tell which field it is, assigning to a field that does not exist raises the built-in error `UnknownField` at runtime ([ADR 0023](0023-error-handling.md)).
+- When a field is named by an expression and the model's fields have different types, the compiler can't check the value against the field. Assigning a value that isn't of the field's type panics.
 
 Earlier ADRs also apply to objects of a model's type:
 
@@ -176,7 +186,7 @@ Earlier ADRs also apply to objects of a model's type:
 - Object literals are anonymous models, matched by structure, so a program can pass `{ … }` where a model is expected without naming it, and the compiler still checks every field. Extra members are an error, so a misspelled field is caught.
 - An anonymous model's type is fixed where it is made, so a field set on the object by an action it is passed to cannot be read through it by name in the caller's scope, even though the object has it.
 - Fields are mutable and objects are passed by reference, as collections are, so an action can change an object its caller holds.
-- An object of a named model can be given where a `{UNKNOWN}` is expected, such as to a logger, without listing its fields. It is the one place an object is copied rather than passed by reference, so a change made through the map isn't seen through the object, unlike every other way of passing an object.
+- An object of a named model can be given where a `{UNKNOWN}` is expected, such as to a logger, without listing its fields. Giving an object as a map is the one place it is copied rather than passed by reference, so a change made through the map isn't seen through the object, unlike every other way of passing an object.
 - `delete` clears an optional field, or resets it to its default, which is worked out once when the object is created. A program has to know that a field with a default can never be empty.
 - Reading a field by an expression that is not a literal gives an `UNKNOWN?` on a model whose fields have different types, which a program has to check with `instanceOf` before using it as a specific type ([ADR 0033](0033-unknown-type.md)).
 - `model` becomes a keyword reserved everywhere, models, enums, entities and errors share one set of type names in each namespace ([ADR 0013](0013-enums.md), [ADR 0023](0023-error-handling.md)), and top-level constants share it too ([ADR 0034](0034-top-level-constants.md)), and the parser needs model declarations and field access by name and by expression.

@@ -25,11 +25,16 @@ function access(expression: Expression): { object: Expression; name: string; pos
   if (expression.type === 'member') {
     return { object: expression.object, name: expression.property.value, position: expression.property.position };
   }
-  if (expression.type === 'index' && expression.index.type === 'string' && expression.index.parts.every((part) => part.type === 'text')) {
-    return { object: expression.object, name: expression.index.parts.map((part) => part.value).join(''), position: expression.index.position };
+  const name = expression.type === 'index' ? literalText(expression.index) : undefined;
+  if (expression.type === 'index' && name !== undefined) {
+    return { object: expression.object, name, position: expression.index.position };
   }
   return undefined;
 }
+
+/** The text of a string with nothing to work out in it, such as `"name"`. */
+export const literalText = (expression: Expression): string | undefined =>
+  expression.type === 'string' && expression.parts.every((part) => part.type === 'text') ? expression.parts.map((part) => part.value).join('') : undefined;
 
 /** A part of the request, such as `@request.path`, or something in one, such as `@request.path.id`. */
 export interface RequestPart {

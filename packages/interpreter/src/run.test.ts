@@ -481,10 +481,10 @@ test('skips test cases, and runs Start triggers in order', async () => {
 });
 
 test("panics, at the statement's position, for what it can't run yet", async () => {
-  const converts = body([], 0, [{ type: 'expression', expression: { type: 'toMap', value: always, position: at(7) }, position: at(7) }]);
+  const converts = body([], 0, [{ type: 'expression', expression: { type: 'callStandard', action: 'cant::IO#none', arguments: [], position: at(7) }, position: at(7) }]);
   await assert.rejects(output(program({ 'main.cant#Main': converts }, [{}])), (caught: unknown) => {
     assert.ok(caught instanceof Panic);
-    assert.equal(caught.message, "The interpreter can't evaluate toMap expressions yet.");
+    assert.equal(caught.message, "The interpreter can't evaluate callStandard expressions yet.");
     assert.equal(caught.position?.start.line, 7);
     return true;
   });

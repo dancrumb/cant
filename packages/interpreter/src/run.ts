@@ -10,9 +10,9 @@ import {
   type CompiledConstant,
   type CompiledExpression,
   type CompiledHttp,
-  type CompiledModel,
   type CompiledProgram,
   type CompiledStatement,
+  type CompiledTarget,
   type CompiledTrigger,
   type CompiledTypeRef,
   type SourceMap,
@@ -22,6 +22,7 @@ import { closeDataStores, entityOf, openDataStores, type OpenStore } from './dat
 import { Entities, fieldValue } from './entities.ts';
 import { RequestProblem, serve, type Received, type Reply, type ServeOptions } from './http.ts';
 import { isJsonObject, JsonReader } from './json.ts';
+import { Objects } from './objects.ts';
 import { Random } from './random.ts';
 import {
   baseOf,
@@ -31,6 +32,7 @@ import {
   copyOf,
   equal,
   FailedConversion,
+  held,
   moduleOf,
   nameOf,
   NOTHING,
@@ -40,6 +42,7 @@ import {
   type RuntimeValue,
 } from './runtime.ts';
 import { readSecrets } from './secrets.ts';
+import { isShared } from './sharing.ts';
 import { STANDARD_ACTIONS } from './stdlib/index.ts';
 import { testStores } from './testStore.ts';
 
@@ -250,6 +253,8 @@ class Interpreter {
   private secrets: ReadonlyMap<string, RuntimeValue> = new Map();
   /** The constants used so far. A request's interpreter has the program's. */
   private constants = new Map<string, Promise<RuntimeValue>>();
+  /** Making and changing objects and collections. */
+  private readonly objects: Objects;
   /** The operations on stored entities, once the data stores that hold them are open. */
   private entities: Entities;
   private stores: ReadonlyMap<string, OpenStore> = new Map();
@@ -260,6 +265,7 @@ class Interpreter {
     this.program = program;
     this.streams = streams;
     this.random = random;
+    this.objects = new Objects(program, (value, fields) => this.evaluate(value, [], fields));
     this.entities = this.entitiesIn(new Map());
   }
 
@@ -321,7 +327,7 @@ class Interpreter {
     const { values, problems } = await readSecrets(this.program, {
       root,
       context: { signal: this.signal },
-      construct: (model, members, position) => this.construct(model, members, position),
+      construct: (model, members, position) => this.objects.make(model, members, position),
     });
     if (problems.length > 0) {
       const lines = problems.map(({ secret, message }) => {
@@ -469,7 +475,7 @@ class Interpreter {
       if (!isJsonObject(json)) {
         throw new RequestProblem(400, 'BadRequest', ['its body must be a JSON object']);
       }
-      const reader = new JsonReader(this.program, (model, given) => this.construct(model, given, position));
+      const reader = new JsonReader(this.program, (model, given) => this.objects.make(model, given, position));
       const fields: [string, RuntimeValue][] = [];
       for (const { name, type, optional } of http.request.fields) {
         const given: unknown = Object.hasOwn(json, name) ? json[name] : undefined;
@@ -652,7 +658,7 @@ class Interpreter {
     if (value.kind === 'map') {
       return { kind: 'map', members };
     }
-    return value.model === undefined ? { kind: 'object', members } : this.construct(value.model, members, position);
+    return value.model === undefined ? { kind: 'object', members } : this.objects.make(value.model, members, position);
   }
 
   private action(symbol: string, position: SourcePosition): CompiledAction {
@@ -720,10 +726,11 @@ class Interpreter {
       return copyOf(values[0] ?? NOTHING);
     }
     const args: Record<string, unknown> = {};
+    const crossed: Crossed = { native: new Map(), own: new Map() };
     action.parameters.forEach((parameter, index) => {
       const value = values[index];
       if (value !== undefined && value.kind !== 'nothing') {
-        args[parameter.name] = this.toNative(value, position);
+        args[parameter.name] = this.toNative(value, position, crossed);
       }
     });
     let result: unknown;
@@ -737,7 +744,7 @@ class Interpreter {
       }
       throw new Panic(`${nameOf(symbol)} failed: ${caught instanceof Error ? caught.message : String(caught)}`, position);
     }
-    return action.returns.kind === 'void' ? NOTHING : this.fromNative(result, position, action.returns);
+    return action.returns.kind === 'void' ? NOTHING : this.fromNative(result, position, action.returns, crossed);
   }
 
   /** Run statements in order, until one of them exits, and give that exit, if there is one. */
@@ -791,24 +798,10 @@ class Interpreter {
       case 'delete': {
         const { target } = statement;
         const object = await this.evaluate(target.object, frame);
-        if (object.kind === 'array' || object.kind === 'map') {
-          // The value is worked out before anything changes, since doing so can change the collection.
-          const key = target.type === 'member' ? target.name : await this.evaluate(target.index, frame);
-          const value = statement.type === 'assign' ? await this.evaluate(statement.value, frame) : undefined;
-          const result = this.change(object, key, value, target.position);
-          if (result.kind === 'raised' && !statement.ignored) {
-            throw new Deferral(result);
-          }
-          return undefined;
-        }
-        if (object.kind !== 'entity' || target.type !== 'member') {
-          const what = object.kind === 'entity' ? "an entity's fields by index" : object.kind === 'object' ? "an object's fields" : `what is in a ${object.kind}`;
-          throw new Panic(`The interpreter can't ${statement.type === 'assign' ? 'change' : 'clear'} ${what} yet.`, statement.position);
-        }
-        const result =
-          statement.type === 'assign'
-            ? await this.entities.assign(object, target.name, await this.evaluate(statement.value, frame), statement.position)
-            : await this.entities.clear(object, target.name, statement.position);
+        const key = target.type === 'member' ? target.name : await this.evaluate(target.index, frame);
+        // The value is worked out before anything changes, since doing so can change the object.
+        const value = statement.type === 'assign' ? await this.evaluate(statement.value, frame) : undefined;
+        const result = await this.change(object, key, value, target);
         if (result.kind === 'raised' && !statement.ignored) {
           throw new Deferral(result);
         }
@@ -874,8 +867,10 @@ class Interpreter {
     const members = given?.members ?? [];
     const data =
       'model' in type.data
-        ? await this.construct(type.data.model, members, position)
-        : { kind: 'object' as const, members: await this.fill(type.data, members, `the data of ${nameOf(error)}`, position) };
+        ? given?.model === type.data.model
+          ? given
+          : await this.objects.make(type.data.model, members, position)
+        : await this.objects.fill(type.data, members, `The data of ${nameOf(error)}`, position);
     return { kind: 'raised', error, data };
   }
 
@@ -1059,8 +1054,10 @@ class Interpreter {
         if (given.kind !== 'object') {
           throw new Panic(`Only an object can be made into an object of a model, not a ${given.kind}.`, expression.position);
         }
-        return this.construct(expression.model, given.members, expression.position);
+        return this.objects.make(expression.model, given.members, expression.position);
       }
+      case 'shape':
+        return this.objects.shape(await this.evaluate(expression.value, frame, fields), expression.to, expression.position);
       default:
         throw new Panic(`The interpreter can't evaluate ${expression.type} expressions yet.`, expression.position);
     }
@@ -1192,12 +1189,7 @@ class Interpreter {
     if (set.kind !== 'set') {
       throw new Panic(`${change} needs a set, not a ${set.kind}.`, position);
     }
-    const index = set.elements.findIndex((element) => equal(element, value));
-    if (change === 'add' && index === -1) {
-      set.elements.push(value);
-    } else if (change === 'remove' && index !== -1) {
-      set.elements.splice(index, 1);
-    }
+    await this.objects.addOrRemove(change, set, value, position);
     return NOTHING;
   }
 
@@ -1345,47 +1337,68 @@ class Interpreter {
   }
 
   /**
-   * Give an array's element or a map's member a value, or, with no value, delete it
-   * (docs/adr/0021-collections.md#changing-collections). It gives an error if it can't.
+   * Give what `target` reaches in a value a new value, or, with none, delete it
+   * (docs/adr/0021-collections.md#changing-collections, 0027). It gives an error if it can't.
    */
-  private change(collection: Extract<RuntimeValue, { kind: 'array' | 'map' }>, key: RuntimeValue | string, value: RuntimeValue | undefined, position: SourcePosition): RuntimeValue {
-    if (collection.kind === 'map') {
-      const { members } = collection;
-      const name = typeof key === 'string' ? key : this.text(key, position);
-      const at = members.findIndex(([member]) => member === name);
-      if (value === undefined) {
-        if (at !== -1) {
-          members.splice(at, 1);
+  private async change(holder: RuntimeValue, key: RuntimeValue | string, value: RuntimeValue | undefined, target: CompiledTarget): Promise<RuntimeValue> {
+    const { position } = target;
+    switch (holder.kind) {
+      case 'array': {
+        if (typeof key === 'string') {
+          throw new Panic(`An array has no member ${key}.`, position);
         }
-      } else if (at === -1) {
-        members.push([name, value]);
-      } else {
-        // A new pair, since a copy of the map can share the old one.
-        members[at] = [name, value];
+        const slot = slotOf(holder.elements, key, position);
+        if (value === undefined) {
+          this.objects.delete(holder, slot);
+          return NOTHING;
+        }
+        if (slot < 0) {
+          return builtInError('IndexBeforeStart');
+        }
+        if (slot >= MOST_SLOTS) {
+          throw new Panic(`An array can't have an element at index ${String(slot)}. Its last possible index is ${String(MOST_SLOTS - 1)}.`, position);
+        }
+        await this.objects.set(holder, slot, value, position);
+        return NOTHING;
       }
-      return NOTHING;
-    }
-    if (typeof key === 'string') {
-      throw new Panic(`An array has no member ${key}.`, position);
-    }
-    const { elements } = collection;
-    const slot = slotOf(elements, key, position);
-    if (value === undefined) {
-      // The slot stays, with no element, so later elements keep their indexes.
-      if (slot >= 0 && slot < elements.length) {
-        elements[slot] = undefined;
+      case 'map': {
+        const name = typeof key === 'string' ? key : this.text(key, position);
+        if (value === undefined) {
+          this.objects.delete(holder, name);
+        } else {
+          await this.objects.set(holder, name, value, position);
+        }
+        return NOTHING;
       }
-      return NOTHING;
+      case 'object':
+      case 'entity': {
+        const name = typeof key === 'string' ? key : this.text(key, position);
+        // The compiler has checked a field that the program names. Any other is checked here.
+        if (target.type === 'index') {
+          const field = target.fields !== undefined && Object.hasOwn(target.fields, name) ? target.fields[name] : undefined;
+          if (field === undefined) {
+            return value === undefined ? NOTHING : builtInError('UnknownField');
+          }
+          if (value === undefined && field.required) {
+            return builtInError('RequiredField');
+          }
+          if (value !== undefined && (value.kind === 'nothing' || !this.isInstance(value, field.type, position))) {
+            throw new Panic(`The field ${name} can't hold this value, because it isn't of the field's type.`, position);
+          }
+        }
+        if (holder.kind === 'entity') {
+          return value === undefined ? this.entities.clear(holder, name, position) : this.entities.assign(holder, name, value, position);
+        }
+        if (value === undefined) {
+          await this.objects.clear(holder, name);
+        } else {
+          await this.objects.assign(holder, name, value, position);
+        }
+        return NOTHING;
+      }
+      default:
+        throw new Panic(`What is in a ${holder.kind} can't be changed.`, position);
     }
-    if (slot < 0) {
-      return builtInError('IndexBeforeStart');
-    }
-    if (slot >= MOST_SLOTS) {
-      throw new Panic(`An array can't have an element at index ${String(slot)}. Its last possible index is ${String(MOST_SLOTS - 1)}.`, position);
-    }
-    // Past the end, this leaves the slots between with no element.
-    elements[slot] = value;
-    return NOTHING;
   }
 
   /** A prefix operator's value (docs/adr/0019-operators.md). */
@@ -1473,49 +1486,6 @@ class Interpreter {
     throw new Panic(`The interpreter can't check instanceOf ${type.kind === 'named' ? nameOf(type.symbol) : type.kind} yet.`, position);
   }
 
-  /**
-   * An object of a model (docs/adr/0027-object-shapes.md): the members it is given, then each
-   * default of a field it isn't given, in the order the compiler worked out, so that a default can
-   * use the fields before it. Its members are in the order of the model's fields, and a field that
-   * is optional and empty isn't one of them.
-   */
-  private async construct(symbol: string, given: [string, RuntimeValue][], position: SourcePosition): Promise<RuntimeValue> {
-    const model = this.program.types[symbol];
-    if (model?.kind !== 'model') {
-      throw new Panic(`The compiled program has no model ${symbol}.`, position);
-    }
-    return { kind: 'object', model: symbol, members: await this.fill(model, given, `an object of ${nameOf(symbol)}`, position) };
-  }
-
-  /** The members of an object with these fields, and its defaults. */
-  private async fill(
-    { fields, defaultOrder }: Pick<CompiledModel, 'fields' | 'defaultOrder'>,
-    given: [string, RuntimeValue][],
-    what: string,
-    position: SourcePosition,
-  ): Promise<[string, RuntimeValue][]> {
-    const known = new Map<string, RuntimeValue>(given);
-    for (const index of defaultOrder) {
-      const field = fields[index];
-      if (field?.default !== undefined && !known.has(field.name)) {
-        const value = await this.evaluate(field.default, [], known);
-        if (value.kind !== 'nothing') {
-          known.set(field.name, held(value, field.default.position));
-        }
-      }
-    }
-    const members: [string, RuntimeValue][] = [];
-    for (const field of fields) {
-      const value = known.get(field.name);
-      if (value !== undefined) {
-        members.push([field.name, value]);
-      } else if (!field.optional) {
-        throw new Panic(`${what.charAt(0).toUpperCase()}${what.slice(1)} has no value for its field ${field.name}.`, position);
-      }
-    }
-    return members;
-  }
-
   /** A built-in value (docs/adr/0024-built-in-values.md). */
   private builtIn(name: string, position: SourcePosition): RuntimeValue {
     switch (name) {
@@ -1584,7 +1554,22 @@ class Interpreter {
   }
 
   /** A value as native code is given it (docs/adr/0036-native-modules.md#representing-values). */
-  private toNative(value: RuntimeValue, position: SourcePosition): unknown {
+  private toNative(value: RuntimeValue, position: SourcePosition, crossed?: Crossed): unknown {
+    if (crossed === undefined || !isShared(value)) {
+      return this.asNative(value, position, crossed);
+    }
+    // The same object or collection is the same one to native code, too.
+    const known = crossed.native.get(value);
+    if (known !== undefined) {
+      return known;
+    }
+    const native = this.asNative(value, position, crossed);
+    crossed.native.set(value, native);
+    crossed.own.set(native, value);
+    return native;
+  }
+
+  private asNative(value: RuntimeValue, position: SourcePosition, crossed: Crossed | undefined): unknown {
     switch (value.kind) {
       case 'text':
       case 'number':
@@ -1597,21 +1582,21 @@ class Interpreter {
       case 'enum':
         return this.toNative(value.value, position);
       case 'object':
-        return Object.fromEntries(value.members.map(([name, member]) => [name, this.toNative(member, position)]));
+        return Object.fromEntries(value.members.map(([name, member]) => [name, this.toNative(member, position, crossed)]));
       case 'array': {
         // An empty slot is a hole (docs/adr/0036-native-modules.md#representing-values).
         const elements: unknown[] = new Array(value.elements.length);
         value.elements.forEach((element, index) => {
           if (element !== undefined) {
-            elements[index] = this.toNative(element, position);
+            elements[index] = this.toNative(element, position, crossed);
           }
         });
         return elements;
       }
       case 'set':
-        return new Set(value.elements.map((element) => this.toNative(element, position)));
+        return new Set(value.elements.map((element) => this.toNative(element, position, crossed)));
       case 'map':
-        return new Map(value.members.map(([name, member]) => [name, this.toNative(member, position)]));
+        return new Map(value.members.map(([name, member]) => [name, this.toNative(member, position, crossed)]));
       case 'stream':
         return this.streams[value.name];
       case 'nothing':
@@ -1634,7 +1619,12 @@ class Interpreter {
    * A value native code gave, as a Cant value: of the type the action declares, or the type its
    * JavaScript value gives (docs/adr/0036-native-modules.md#inferring-types).
    */
-  private fromNative(value: unknown, position: SourcePosition, declared?: CompiledTypeRef): RuntimeValue {
+  private fromNative(value: unknown, position: SourcePosition, declared?: CompiledTypeRef, crossed?: Crossed): RuntimeValue {
+    // What it was given comes back as it was (docs/adr/0021-collections.md#sharing).
+    const own = crossed?.own.get(value);
+    if (own !== undefined) {
+      return own;
+    }
     const type = declared?.kind === 'readonly' ? declared.inner : declared;
     if (value === undefined) {
       return NOTHING;
@@ -1648,25 +1638,25 @@ class Interpreter {
       const element = type?.kind === 'array' ? type.element : undefined;
       const elements: (RuntimeValue | undefined)[] = [];
       for (let index = 0; index < value.length; index++) {
-        elements.push(index in value ? this.fromNative(value[index], position, element) : undefined);
+        elements.push(index in value ? this.fromNative(value[index], position, element, crossed) : undefined);
       }
       return { kind: 'array', elements };
     }
     if (value instanceof Set) {
       const element = type?.kind === 'set' ? type.element : undefined;
-      return { kind: 'set', elements: [...value].map((member) => this.fromNative(member, position, element)) };
+      return { kind: 'set', elements: [...value].map((member) => this.fromNative(member, position, element, crossed)) };
     }
     if (value instanceof Map) {
       const member = type?.kind === 'map' ? type.value : undefined;
       return {
         kind: 'map',
-        members: [...(value as Map<unknown, unknown>)].map(([name, held]): [string, RuntimeValue] => [String(name), this.fromNative(held, position, member)]),
+        members: [...(value as Map<unknown, unknown>)].map(([name, held]): [string, RuntimeValue] => [String(name), this.fromNative(held, position, member, crossed)]),
       };
     }
     if (typeof value === 'object' && value !== null && Object.getPrototypeOf(value) === Object.prototype) {
       return {
         kind: 'object',
-        members: Object.entries(value).map(([name, member]) => [name, held(this.fromNative(member, position), position)]),
+        members: Object.entries(value).map(([name, member]) => [name, held(this.fromNative(member, position, undefined, crossed), position)]),
       };
     }
     throw new Panic(
@@ -1674,6 +1664,12 @@ class Interpreter {
       position,
     );
   }
+}
+
+/** The objects and collections given to a call of native code, and what each is there. */
+interface Crossed {
+  native: Map<RuntimeValue, unknown>;
+  own: Map<unknown, RuntimeValue>;
 }
 
 const copiesOf = (members: [string, RuntimeValue][]): [string, RuntimeValue][] => members.map(([name, value]) => [name, copyOf(value)]);
@@ -1692,22 +1688,6 @@ function slotOf(elements: readonly unknown[], index: RuntimeValue, position: Sou
   }
   const whole = Math.trunc(number.value);
   return whole < 0 ? elements.length + whole : whole;
-}
-
-/** A value that an object is given as a member, which can be any that a field's type can be. */
-function held(value: RuntimeValue, position: SourcePosition): RuntimeValue {
-  switch (value.kind) {
-    case 'stream':
-    case 'nothing':
-    case 'secret':
-      throw new Panic(`An object can't hold a ${value.kind}.`, position);
-    case 'raised':
-      throw new Panic("An object can't hold an error.", position);
-    case 'anonymous':
-      throw new Panic("An object can't hold @subject.", position);
-    default:
-      return value;
-  }
 }
 
 const notAuthorized = (trigger: CompiledTrigger): string => `The subject isn't allowed to run ${nameOf(trigger.action)}, because this \`auth\` rule is false.`;

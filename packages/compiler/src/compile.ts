@@ -46,12 +46,12 @@ import type { Diagnostic } from './diagnostic.ts';
 import { exposedFields } from './entities.ts';
 import { ConstantValues } from './evaluate.ts';
 import { fileSystemHost, type Host } from './host.ts';
-import { itemName, numberOf, requestPart } from './http.ts';
+import { itemName, literalText, numberOf, requestPart } from './http.ts';
 import { symbolOf, type Module, type ModuleSymbol } from './modules.ts';
 import { checkProgram, type CheckedProgram } from './program.ts';
 import { implementedStore, secretsNamed } from './secrets.ts';
 import { STANDARD_SOURCES, standardPath } from './stdlib.ts';
-import { typeOf, type Type } from './types.ts';
+import { needsShape, typeOf, type Type } from './types.ts';
 
 export type CompileResult = { program: CompiledProgram; sourceMap: SourceMap; root: string } | { diagnostics: Diagnostic[] };
 
@@ -861,9 +861,26 @@ return { type: 'raise', error, position };
 
   private target(target: Extract<Expression, { type: 'member' | 'index' }>, frame: Frame): CompiledTarget {
     const position = this.position(target.position);
-    return target.type === 'member'
-      ? { type: 'member', object: this.expression(target.object, frame), name: target.property.value, position }
-      : { type: 'index', object: this.expression(target.object, frame), index: this.expression(target.index, frame), position };
+    const object = this.expression(target.object, frame);
+    if (target.type === 'member') {
+      return { type: 'member', object, name: target.property.value, position };
+    }
+    const held = this.checked.types.types.get(target.object);
+    const fields = held === undefined ? undefined : this.checked.types.fieldsOf(held.kind === 'result' ? held.value : held);
+    // A literal name works exactly like `.name` (docs/adr/0027-object-shapes.md).
+    const name = literalText(target.index);
+    if (fields !== undefined && name !== undefined) {
+      return { type: 'member', object, name, position };
+    }
+    return {
+      type: 'index',
+      object,
+      index: this.expression(target.index, frame),
+      ...(fields !== undefined && {
+        fields: Object.fromEntries([...fields].map(([field, { type, required }]) => [field, { type: this.fromType(type), required }])),
+      }),
+      position,
+    };
   }
 
   /**
@@ -918,6 +935,9 @@ from = from.inner;
 return node;
 }
 
+    if (target.kind === 'map' && from.kind === 'model') {
+      return { type: 'copyToMap', value: node, position };
+    }
     // A value of an enum's value type, given for the enum (docs/adr/0013-enums.md).
     if (target.kind === 'enum' && from.kind === 'base') {
       const enumType = this.fromType(target);
@@ -927,15 +947,9 @@ return node;
       }
       return { type: 'toEnum', enum: enumType, value: node, position };
     }
-    if (target.kind === 'model' && from.kind === 'anonymous') {
-return { type: 'construct', model: this.symbolId(target.symbol), value: node, position };
-}
-    if (target.kind === 'map' && from.kind === 'anonymous') {
-return { type: 'toMap', value: node, position };
-}
-    if (target.kind === 'map' && from.kind === 'model') {
-return { type: 'copyToMap', value: node, position };
-}
+    if (needsShape(from, target)) {
+      return { type: 'shape', to: this.fromType(target), value: node, position };
+    }
     return node;
   }
 

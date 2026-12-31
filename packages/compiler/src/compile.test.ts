@@ -168,6 +168,32 @@ test('copies an object of a named model given for a {UNKNOWN}, and uses an objec
   assert.deepEqual(call?.expression.arguments, [{ type: 'copyToMap', value: { type: 'local', slot: 0 } }]);
 });
 
+test('shapes named objects, and lists of them, as the types they are given for', () => {
+  const { program } = compiled({
+    '/app/main.cant': [
+      'model Team',
+      '    name: TEXT',
+      'action Log(teams: [Team], prices: {TEXT}): VOID',
+      '    body',
+      '        Log(teams := teams, prices := prices)',
+      'action A(): VOID',
+      '    body',
+      '        core := { name := "Core" }',
+      '        teams := [core]',
+      '        Log(teams := teams, prices := core)',
+    ],
+  });
+  const calls = (action: string): unknown => (body(program, action) as { expression: { arguments: unknown[] } }[]).at(-1)?.expression.arguments;
+  assert.deepEqual(calls('main.cant#A'), [
+    { type: 'shape', to: { kind: 'array', element: { kind: 'named', symbol: 'main.cant#Team' } }, value: { type: 'local', slot: 1 } },
+    { type: 'shape', to: { kind: 'map', value: { kind: 'base', name: 'TEXT' } }, value: { type: 'local', slot: 0 } },
+  ]);
+  assert.deepEqual(calls('main.cant#Log'), [
+    { type: 'local', slot: 0 },
+    { type: 'local', slot: 1 },
+  ]);
+});
+
 test('compiles statements: raise, pass, if, while, assignment and delete', () => {
   const { program } = compiled({
     '/app/main.cant': [

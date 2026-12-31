@@ -313,8 +313,12 @@ export type CompiledExpression = At &
     | { type: 'object'; members: [string, CompiledExpression][] }
     /** Make an object value into an object of a model, filling in its defaults. */
     | { type: 'construct'; model: SymbolId; value: CompiledExpression }
-    /** Use an object value as a map. */
-    | { type: 'toMap'; value: CompiledExpression }
+    /**
+     * Use a value that is, or holds, an object written without a model as a type that says more
+     * about it: as an object of a model, which stays the same object, or as a map, which is a copy
+     * (docs/adr/0027-object-shapes.md).
+     */
+    | { type: 'shape'; to: CompiledTypeRef; value: CompiledExpression }
     /** A new map holding the fields of an object of a named model that have values, given for a {UNKNOWN}. */
     | { type: 'copyToMap'; value: CompiledExpression }
     /** Check a value against an enum's values, raising InvalidEnumValue if it isn't one. */
@@ -356,7 +360,10 @@ export type CompiledExpression = At &
   );
 
 /** Where an assignment or `delete` puts its value: a member or an element. */
-export type CompiledTarget = Extract<CompiledExpression, { type: 'member' | 'index' }>;
+export type CompiledTarget =
+  | Extract<CompiledExpression, { type: 'member' }>
+  /** `fields` are those the index can name, when it isn't a collection's. */
+  | (Extract<CompiledExpression, { type: 'index' }> & { fields?: Record<string, { type: CompiledTypeRef; required: boolean }> });
 
 export type CompiledStatement = At &
   (
