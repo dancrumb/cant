@@ -404,23 +404,42 @@ export function holdsStream(type: Type): boolean {
 export const isSecret = (type: Type): boolean =>
   type.kind === 'secret' || (type.kind === 'optional' && isSecret(type.inner)) || (type.kind === 'result' && isSecret(type.value));
 
-/**
- * Whether a collection or an object of `from`, which holds `held`, could be given something
- * `readonly` through `to`, which holds `expected`, though whoever else has it could then change it
- * (docs/adr/0054-read-only-values.md#passing-values).
- */
-function gainsReadonly(from: Type & { fresh?: true }, to: Type, held: Type, expected: Type): boolean {
-  if (from.fresh === true || isReadonly(to)) {
-    return false;
-  }
-  const plain = held.kind === 'optional' ? held.inner : held;
-  const wanted = expected.kind === 'optional' ? expected.inner : expected;
-  // Something with nothing inside it to change, such as a `TEXT`, has no `readonly` type.
-  return isReadonly(wanted) && !isReadonly(plain) && isReadonly(asReadonly(plain));
-}
+/** Whether a type is of a collection written with nothing in it, or of one that only holds such collections. */
+const isEmptyCollection = (type: Type): boolean => {
+  const inner = type.kind === 'array' || type.kind === 'set' ? type.element : type.kind === 'map' ? type.value : undefined;
+  return inner !== undefined && (inner.kind === 'nothing' || isEmptyCollection(inner));
+};
 
 /** Make the assignability rules, given how to find a named model's fields. */
 export function createAssignable(modelFields: ModelFields): Assignable {
+  /**
+   * Whether something that doesn't fit could be put in a collection or an object of `from`, which
+   * holds `held`, through `to`, which holds `expected`, though something else holds it as a `from`
+   * (docs/adr/0055-collections-of-wider-types.md, 0054). Nothing can be if `to` is `readonly`.
+   */
+  const couldSpoil = (from: Type & { fresh?: true }, to: Type, held: Type, expected: Type): boolean =>
+    from.fresh !== true && !isReadonly(to) && !fitsBack(expected, held);
+
+  /** Whether any value put where `expected` is could be read as a `held`. */
+  const fitsBack = (expected: Type, held: Type): boolean => {
+    // Clearing a field, or an optional element, is never seen by whoever holds the value as `held`.
+    const put = expected.kind === 'optional' ? expected.inner : expected;
+    const read = held.kind === 'optional' ? held.inner : held;
+    if (put.kind === 'model' && read.kind === 'anonymous') {
+      // An object of the model has to have every field that the object was written with.
+      const fields = modelFields(put.declaration);
+      return (
+        (isReadonly(read) || !isReadonly(put)) &&
+        [...read.fields].every(([name, field]) => {
+          const given = fields.get(name)?.type;
+          return given !== undefined && given.kind !== 'optional' && fitsBack(isReadonly(put) ? asReadonly(given) : given, field);
+        })
+      );
+    }
+    // An empty collection says nothing about what can be in it.
+    return assignable(put, read) || (isEmptyCollection(read) && put.kind === read.kind && isReadonly(put) === isReadonly(read));
+  };
+
   const assignable: Assignable = (from, to, options = {}) => {
     if (from.kind === 'unchecked' || to.kind === 'unchecked') {
 return true;
@@ -469,11 +488,11 @@ return [...from.values].every((value) => to.values.has(value));
       case 'set':
         return (
           from.kind === to.kind &&
-          (from.element.kind === 'nothing' || (assignable(from.element, to.element) && !gainsReadonly(from, to, from.element, to.element)))
+          (from.element.kind === 'nothing' || (assignable(from.element, to.element) && !couldSpoil(from, to, from.element, to.element)))
         );
       case 'map':
         if (from.kind === 'map') {
-return from.value.kind === 'nothing' || (assignable(from.value, to.value) && !gainsReadonly(from, to, from.value, to.value));
+return from.value.kind === 'nothing' || (assignable(from.value, to.value) && !couldSpoil(from, to, from.value, to.value));
 }
         // An object value can be a map when every member is of the map's type (docs/adr/0021-collections.md).
         if (from.kind === 'anonymous') {
@@ -492,7 +511,7 @@ return sameSymbol(from.symbol, to.symbol);
           from.fields.size === to.fields.size &&
           [...to.fields].every(([name, field]) => {
             const given = from.fields.get(name);
-            return given !== undefined && assignable(given, field) && !gainsReadonly(from, to, given, field);
+            return given !== undefined && assignable(given, field) && !couldSpoil(from, to, given, field);
           })
         );
       case 'entity':
@@ -512,7 +531,7 @@ return sameSymbol(from.symbol, to.symbol);
       case 'collection': {
         // An array, a map or a set is a Collection<T> of its elements (docs/adr/0021-collections.md).
         const element = from.kind === 'array' || from.kind === 'set' ? from.element : from.kind === 'map' ? from.value : undefined;
-        return element !== undefined && (element.kind === 'nothing' || (assignable(element, to.element) && !gainsReadonly(from, to, element, to.element)));
+        return element !== undefined && (element.kind === 'nothing' || (assignable(element, to.element) && !couldSpoil(from, to, element, to.element)));
       }
       case 'void':
       case 'nothing':
@@ -540,8 +559,7 @@ return false;
       if (!assignable(given, isReadonly(to) ? asReadonly(type) : type)) {
 return false;
 }
-      // The model could put a `readonly` value in a field that whoever wrote the object can change.
-      if (gainsReadonly(from, to, given, type)) {
+      if (couldSpoil(from, to, given, type)) {
         return false;
       }
     }

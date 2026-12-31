@@ -198,6 +198,31 @@ trigger Main on Start
 sale, new; sale
 ```
 
+## Pass a collection as a wider type
+
+`UNKNOWN` allows more values than `TEXT`, so it's a wider type. An action that takes a `[UNKNOWN]` could put a number in your list of text, so you can't give it a `[TEXT]` that you've named:
+
+```cant Doesn't compile
+action Fill(values: [UNKNOWN]): VOID
+    body
+        values[0] := 5
+
+action Main(): VOID
+    body
+        words := ["a"]
+        Fill(values := words)
+
+trigger Main on Start
+```
+
+There are three ways to make it work:
+
+- If the action only reads the list, take it as `readonly [UNKNOWN]`.
+- Give a copy: `Fill(values := Collections::copy(words))`.
+- Write the list in the call: `Fill(values := ["a"])`.
+
+The same goes for sets, maps and lists of enum values, such as a list of statuses given as a `[TEXT]`, and for a named object given as a model with a wider field.
+
 ## Index and change a collection
 
 Read an array's element by its position, starting at 0. A negative index counts from the end. The result is optional, because the position might be past the end:

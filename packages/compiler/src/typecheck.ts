@@ -124,6 +124,26 @@ const COPY_HINT = "`Collections::copy` gives a copy that can be changed.";
 const NESTED_HINT =
   "Something `readonly` could be put in it, and then changed by whatever else holds it. Pass a copy, which `Collections::copy` gives.";
 
+/** Why a value that something else holds can't be used as `expected` (docs/adr/0055-collections-of-wider-types.md). */
+function heldHint(found: Type, expected: Type): string {
+  if (holdsReadonly(expected) && !holdsReadonly(found)) {
+    return NESTED_HINT;
+  }
+  const inner = (type: Type): Type | undefined =>
+    type.kind === "array" || type.kind === "set"
+      ? type.element
+      : type.kind === "map"
+        ? type.value
+        : undefined;
+  const plain = expected.kind === "optional" ? expected.inner : expected;
+  const element = inner(found.kind === "optional" ? found.inner : found);
+  const why =
+    element === undefined || inner(plain) === undefined
+      ? "Something that doesn't fit its type could be put in it."
+      : `A value that isn't ${describe(element)} could be put in it.`;
+  return `${why} Take it as ${describe(asReadonly(plain))}, or give a copy, made with \`Collections::copy\`.`;
+}
+
 /** The type of what is read out of a value: `readonly`, if the value is (docs/adr/0054-read-only-values.md#how-far-it-goes). */
 const readFrom = (holder: Type, type: Type): Type =>
   isReadonly(holder) ? asReadonly(type) : type;
@@ -2341,7 +2361,7 @@ class TypeChecker {
         "type-mismatch",
         `${what} must be ${describe(expected)}, but this is ${describe(found)}.${
           this.assignable(asFresh(found), expected)
-            ? ` ${NESTED_HINT}`
+            ? ` ${heldHint(found, expected)}`
             : holdsReadonly(found) &&
                 this.assignable(asCopied(found), expected)
               ? ` ${COPY_HINT}`
@@ -3341,7 +3361,7 @@ class TypeChecker {
           this.assignable(asReadonly(type), asReadonly(element)) ||
           this.assignable(asReadonly(element), asReadonly(type))
         ) {
-          // Each has something `readonly` that the other doesn't.
+          // Neither can be used as the other unless nothing can be put in it.
           element = asReadonly(
             this.assignable(asReadonly(type), asReadonly(element))
               ? element
@@ -4222,14 +4242,15 @@ class TypeChecker {
     }
     let value = left.inner;
     let fallback = right.kind === "optional" ? right.inner : right;
-    const related = (): boolean =>
-      this.assignable(fallback, value) || this.assignable(value, fallback);
-    // Whichever it gives, the result can't be changed if either of them can't be.
-    if (!related() && (holdsReadonly(value) || holdsReadonly(fallback))) {
+    const related = (a: Type, b: Type): boolean =>
+      this.assignable(a, b) || this.assignable(b, a);
+    const fits = related(fallback, value);
+    // Whichever it gives, the result can't be changed if one of them can't be, or if what could
+    // be put in it wouldn't fit them both (docs/adr/0055-collections-of-wider-types.md).
+    if (!fits && related(asReadonly(fallback), asReadonly(value))) {
       value = asReadonly(value);
       fallback = asReadonly(fallback);
-    }
-    if (!related()) {
+    } else if (!fits) {
       this.report(
         error(
           "type-mismatch",
@@ -4662,7 +4683,15 @@ class TypeChecker {
       return NO_FACTS;
     }
     // A `readonly` value stays so (docs/adr/0054-read-only-values.md#unknown).
-    const narrowed = holdsReadonly(current) ? asReadonly(target) : target;
+    // Something else could hold a collection as another type, so nothing can be put in it, unless
+    // it already had this one (docs/adr/0055-collections-of-wider-types.md#instanceof).
+    const known = current.kind === "result" ? current.value : current;
+    const narrowed =
+      holdsReadonly(current) ||
+      (isCollection(target) &&
+        !(this.assignable(target, known) && this.assignable(known, optional(target))))
+        ? asReadonly(target)
+        : target;
     return new Map([
       [key, condition.optional ? optional(narrowed) : narrowed],
     ]);
@@ -4710,6 +4739,12 @@ function orderedType(type: Type): string | undefined {
     ? name
     : undefined;
 }
+
+/** Whether a type is a collection's, optional or not. */
+const isCollection = (type: Type): boolean =>
+  type.kind === "optional"
+    ? isCollection(type.inner)
+    : type.kind === "array" || type.kind === "set" || type.kind === "map";
 
 /** Whether a data store can order values of a type, in a condition or `orderBy` (docs/adr/0050-data-stores.md). */
 const sortable = (type: Type): boolean =>

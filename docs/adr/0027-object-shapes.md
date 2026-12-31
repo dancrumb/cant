@@ -137,7 +137,7 @@ What a model adds to an anonymous model is kept for that model, so that an objec
 - **Clearing a field it was written with**, with `delete customer.nickname`, clears it as a `Customer` only. `ada.nickname` keeps its value, since its type says it always has one. Giving the field a value again changes both.
 - It is the same object throughout, so `customer == ada` is `true`.
 
-The same goes for anonymous models inside a collection or another object, such as `teams := [{ name := "Core" }]` given for a `[Team]`: they become `Team`s there, and the array and each object in it are still shared.
+The same goes for anonymous models inside a collection or another object, such as `teams := [{ name := "Core" }]` given for a `[Team]`: they become `Team`s there, and the array and each object in it are still shared. [ADR 0055](0055-collections-of-wider-types.md) says when a value that something else holds can be given this way: whatever could be put in it has to fit its own type too.
 
 ### Reading fields
 

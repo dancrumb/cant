@@ -196,3 +196,5 @@ trigger Main on Start
 ```text Output
 the number 42, the text 'hi', something else
 ```
+
+You can test for a collection too, as in `value instanceOf [TEXT]`. After that, `value` is `readonly`, because its owner may have it as another type. Make a copy with [`Collections::copy`](/language/collections#promise-not-to-change-a-collection) if you need to change it.

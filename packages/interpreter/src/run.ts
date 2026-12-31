@@ -1434,7 +1434,8 @@ class Interpreter {
   private isInstance(value: RuntimeValue, type: CompiledTypeRef, position: SourcePosition): boolean {
     switch (type.kind) {
       case 'base':
-        return value.kind === BASE_KINDS[type.name];
+        // An enum value is an instance of its value type (docs/adr/0033-unknown-type.md).
+        return (value.kind === 'enum' ? value.value : value).kind === BASE_KINDS[type.name];
       case 'unknown':
         return value.kind !== 'nothing' && value.kind !== 'raised';
       case 'anyError':
@@ -1472,7 +1473,8 @@ class Interpreter {
           case 'model':
             return value.kind === 'object' && value.model === type.symbol;
           case 'enum':
-            return value.kind === 'enum' && value.enum === type.symbol;
+            // Enums are compared by their values, whichever enum a value belongs to (docs/adr/0013-enums.md).
+            return declared.members.some(([, member]) => equal(member, value));
           case 'entity':
             return value.kind === 'entity' && value.entity === type.symbol;
           default:

@@ -144,8 +144,7 @@ test('gives the objects in a named list, set or object their model, and shares t
         'IO::write("${core.name} ${Collections::length(teams)}; ")',
         'teams[0] := { name := "Third" }',
         'Change(teams := teams)',
-        'group := { main := core, others := SET(core) }',
-        'Group(group := group)',
+        'Group(group := { main := core, others := SET(core) })',
         'IO::write("${core.name}")',
       ],
       [
@@ -280,5 +279,40 @@ test("changes an entity's field that an expression names", () => {
       ],
     ),
     'true Eve',
+  );
+});
+
+test('knows enum values by their values, and collections by what is in them', () => {
+  assert.equal(
+    output(
+      ['Check(Status.Open)', 'Check("open")', 'Check("nope")', 'Check([Status.Open])', 'Check([])', 'Check(5)'],
+      ['action Check(value: UNKNOWN): VOID', '    body', '        IO::write("${value instanceOf TEXT} ${value instanceOf Status} ${value instanceOf [TEXT]}; ")'],
+    ),
+    'true true false; true true false; true false false; false false true; false false true; false false false; ',
+  );
+});
+
+test("gives an object the model of the field it is put in, whoever puts it there", () => {
+  assert.equal(
+    output(
+      [
+        'teams := [{ name := "Core", lead := { name := "Ada" } }]',
+        'Add(teams := teams)',
+        'for team in teams',
+        '    team.lead := { name := "Eve" }',
+        'Add(teams := teams)',
+      ],
+      [
+        'model Led',
+        '    name: TEXT',
+        '    lead: Person',
+        'action Add(teams: [Led]): VOID',
+        '    body',
+        '        for team in teams',
+        '            IO::write("${team.lead instanceOf Person} ${team.lead.name}; ")',
+        '        teams[1] := { name := "New", lead := { name := "Bob" } }',
+      ],
+    ),
+    'true Ada; true Eve; true Eve; ',
   );
 });

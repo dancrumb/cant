@@ -170,7 +170,7 @@ export class Objects {
         if (member !== object && fields !== undefined && field === undefined) {
           continue;
         }
-        this.put(member, name, member === object || field === undefined ? value : await this.shape(value, field.type, position));
+        this.put(member, name, field === undefined ? value : await this.shape(value, field.type, position));
       }
     }
   }

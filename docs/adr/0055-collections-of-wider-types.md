@@ -107,6 +107,8 @@ led := [{ name := "Core", lead := "Ada" }]
 Add(teams := led)                              // compile-time error: a Team may have no lead
 ```
 
+This goes one collection deep. If a list of objects is inside another collection or a named object, as in `group := { teams := teams }`, `group` can't be given as a model whose `teams` is a `[Team]`. Another `[Team]` could be put in it, and whoever holds `group` could then put an object in that array that isn't a `Team`. `{ teams := teams }`, written in place, can be given.
+
 An object given as a map is a copy, so its own fields can be of a narrower type. The copy is shallow, so the rule still applies to a collection inside it.
 
 ### `instanceOf`
