@@ -82,6 +82,34 @@ test('still colours a document with a syntax error, with every name a variable',
   assert.deepEqual(names('action Greet(', '// note'), ['Greet:variable', '// note:comment']);
 });
 
+test("colours an HttpRequest trigger's path parameters, and the errors it names", () => {
+  assert.deepEqual(
+    names(
+      'error Taken',
+      'action Add(id: TEXT): VOID raises Taken',
+      '    native "./add.js"',
+      'trigger Add on HttpRequest',
+      '    endpoint POST /in/{id}',
+      '    body { done := true }',
+      '    arguments',
+      '        id := @request.path.id',
+      '    errors',
+      '        Taken := 409',
+    ).slice(4),
+    [
+      'Add:function',
+      'HttpRequest:type+defaultLibrary',
+      'id:parameter',
+      'done:property',
+      'id:parameter',
+      '@request:variable+readonly+defaultLibrary',
+      'path:property',
+      'id:property',
+      'Taken:type',
+    ],
+  );
+});
+
 test('colours data stores, and the fields that a query names', () => {
   assert.deepEqual(
     names(

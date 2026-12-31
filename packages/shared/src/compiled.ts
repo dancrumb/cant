@@ -1,4 +1,4 @@
-import type { BinaryOperator, Cardinality } from './ast.ts';
+import type { BinaryOperator, Cardinality, HttpMethod } from './ast.ts';
 import type { BaseValue, Value } from './values.ts';
 
 /**
@@ -25,7 +25,7 @@ export interface CompiledProgram {
 }
 
 /** The version of the compiled program's structure, which the interpreter checks. */
-export const COMPILED_FORMAT = 5;
+export const COMPILED_FORMAT = 6;
 
 /** The source of each module, kept apart from the compiled program (docs/adr/0039-compiled-programs.md). */
 export interface SourceMap {
@@ -211,6 +211,23 @@ export interface CompiledAssertion {
   message: CompiledExpression;
 }
 
+/** How an `HttpRequest` trigger is reached, and how it replies (docs/adr/0053-http-requests.md). */
+export interface CompiledHttp {
+  method: HttpMethod;
+  /** The path's segments, with their text percent-decoded. */
+  segments: ({ text: string } | { parameter: string })[];
+  /** Whether a path with segments ends with `/`. */
+  trailingSlash: boolean;
+  /** The status of a reply when the action succeeds. */
+  statusCode: number;
+  /** The reply's body, if it isn't what the action returned. A member that is empty is left out of it. */
+  body?: CompiledExpression;
+  /** The reply's own headers, whose values are all text. */
+  headers: [name: string, value: CompiledExpression][];
+  /** The status for each error that a client is told about. */
+  errors: Record<SymbolId, number>;
+}
+
 export interface CompiledTrigger {
   action: SymbolId;
   source: string;
@@ -223,6 +240,8 @@ export interface CompiledTrigger {
   arguments: Record<string, CompiledExpression>;
   auth?: CompiledExpression;
   assertions: CompiledAssertion[];
+  /** An `HttpRequest` trigger's settings, which no other trigger has. */
+  http?: CompiledHttp;
   position: SourcePosition;
 }
 

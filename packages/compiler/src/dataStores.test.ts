@@ -99,7 +99,7 @@ test('reports two entities with one name in one store', () => {
 });
 
 test('needs subjects to be stored when a trigger can have one', () => {
-  const lines = ['action A(): VOID', '    body', '        return', 'trigger A on HttpRequest', '    auth', '        true'];
+  const lines = ['action A(): VOID', '    body', '        return', 'trigger A on HttpRequest', '    endpoint GET /a', '    auth', '        true'];
   const found = problems(...lines, ...entity('User', 'subject', 'identity name'));
   assert.ok(found.includes('no-affinity 4:14'), found.join());
   const stored = problems(...lines, 'dataStore Main from "./store.js"', ...entity('User', 'affinity Main', 'subject', 'identity name'));

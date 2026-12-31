@@ -16,6 +16,7 @@ import type {
   Name,
   NamedValue,
   ObjectItem,
+  ObjectValue,
   PageQuery,
   SingleQuery,
   Statement,
@@ -29,6 +30,7 @@ import { error, type Diagnostic } from "./diagnostic.ts";
 import { ConstantValues } from "./evaluate.ts";
 import { hasAffinity } from "./dataStores.ts";
 import { exposedFields, isSingle, type NavigationField } from "./entities.ts";
+import { HTTP_SOURCE, itemName, numberOf } from "./http.ts";
 import type { LoadedProgram, Module, ModuleSymbol } from "./modules.ts";
 import type { References } from "./resolve.ts";
 import { secretsNamed } from "./secrets.ts";
@@ -434,6 +436,8 @@ class TypeChecker {
   private action: ActionDeclaration | undefined;
   /** The trigger being checked, for `@result` and `@error`. */
   private trigger: TriggerDeclaration | undefined;
+  /** Whether a reply is being checked, which is only made from a value the action returned (docs/adr/0053-http-requests.md). */
+  private replying = false;
 
   constructor(
     module: Module,
@@ -764,6 +768,18 @@ class TypeChecker {
       );
     }
 
+    for (const status of [
+      trigger.statusCode,
+      ...(trigger.errors ?? []).map((item) => item.status),
+    ]) {
+      if (status !== undefined) {
+        this.expectValue(status, NUMBER, facts, "A status", false);
+      }
+    }
+    if (trigger.source.value === HTTP_SOURCE) {
+      this.checkReply(trigger, action?.type === "action" ? action : undefined);
+    }
+
     this.lenient = true;
     let asserted = facts;
     for (const assertion of trigger.assertions ?? []) {
@@ -774,6 +790,154 @@ class TypeChecker {
     }
     this.lenient = false;
     this.trigger = undefined;
+  }
+
+  /** What an `HttpRequest` trigger sends (docs/adr/0053-http-requests.md#the-reply). */
+  private checkReply(
+    trigger: TriggerDeclaration,
+    action: ActionDeclaration | undefined,
+  ): void {
+    this.replying = true;
+    if (trigger.body !== undefined) {
+      this.replyObject(trigger.body);
+    }
+    for (const item of trigger.responseHeaders?.items ?? []) {
+      this.interpolated(item.value, NO_FACTS);
+    }
+    this.replying = false;
+
+    const sendsNothing =
+      trigger.statusCode !== undefined &&
+      numberOf(this.shared.constantValues.value(trigger.statusCode)) === 204;
+    if (action !== undefined && trigger.body === undefined && !sendsNothing) {
+      const returned = this.returnType(action);
+      if (returned.kind !== "void") {
+        this.sendable(
+          returned,
+          `What ${action.name.value} returns`,
+          trigger.action.position,
+        );
+      }
+    }
+    for (const { error: name } of trigger.errors ?? []) {
+      const symbol = this.references.get(name);
+      const data =
+        symbol?.declaration?.type === "errorDeclaration"
+          ? this.shared.dataModelOf(symbol.declaration)
+          : undefined;
+      for (const [field, { type }] of data === undefined
+        ? []
+        : this.shared.modelFields(data)) {
+        const what = `${symbol?.name ?? "This error"}'s ${field}`;
+        if (!this.sendable(type, what, name.position)) {
+          break;
+        }
+      }
+    }
+  }
+
+  /**
+   * An object in a reply's `body`. Unlike any other object, a member can be an unchecked optional,
+   * since one that is empty is left out of the reply.
+   */
+  private replyObject(object: ObjectValue): void {
+    const fields = new Map<string, Type>();
+    for (const item of object.items) {
+      const name = itemName(item);
+      if (name === undefined) {
+        continue;
+      }
+      if (item.value.type === "object") {
+        this.replyObject(item.value);
+        fields.set(name, this.shared.types.get(item.value) ?? UNCHECKED);
+        continue;
+      }
+      const { type } = this.value(item.value, NO_FACTS);
+      this.sendable(type, "This", item.value.position);
+      fields.set(name, type);
+    }
+    this.shared.types.set(object, { kind: "anonymous", fields });
+  }
+
+  /** Whether a value can be sent in a reply. One that can't, or that holds one that can't, is reported. */
+  private sendable(type: Type, what: string, position: Position): boolean {
+    const found = this.unsendable(type, new Set());
+    if (found === undefined) {
+      return true;
+    }
+    this.report(
+      error(
+        found.kind === "secret" ? "exposed-secret" : "unsendable-value",
+        found === type
+          ? `${what} is ${describe(found)}, which can't be sent in a reply.`
+          : `${what} is ${describe(type)}, which can hold ${describe(found)}, and that can't be sent in a reply.`,
+        position,
+      ),
+    );
+    return false;
+  }
+
+  /** The part of a type that can't be written as JSON for a reply. */
+  private unsendable(type: Type, seen: Set<object>): Type | undefined {
+    const any = (types: Iterable<Type>): Type | undefined => {
+      for (const inner of types) {
+        const found = this.unsendable(inner, seen);
+        if (found !== undefined) {
+          return found;
+        }
+      }
+      return undefined;
+    };
+    switch (type.kind) {
+      case "base":
+        return type.name === "FILE" ? type : undefined;
+      case "secret":
+      case "stream":
+      case "subject":
+      case "void":
+      case "error":
+        return type;
+      case "array":
+      case "set":
+      case "collection":
+        return any([type.element]);
+      case "map":
+      case "result":
+        return any([type.value]);
+      case "optional":
+        return any([type.inner]);
+      case "page":
+        return any([type.entity]);
+      case "anonymous":
+        return any(type.fields.values());
+      case "model": {
+        // A model can hold itself.
+        if (seen.has(type.declaration)) {
+          return undefined;
+        }
+        seen.add(type.declaration);
+        return any(
+          [...this.shared.modelFields(type.declaration).values()].map(
+            (field) => field.type,
+          ),
+        );
+      }
+      case "entity": {
+        // Navigation fields aren't sent.
+        if (seen.has(type.declaration)) {
+          return undefined;
+        }
+        seen.add(type.declaration);
+        const navigation = this.shared.navigationOf(type.symbol);
+        return any(
+          [...this.shared.entityFields(type.symbol, type.declaration)]
+            .filter(([name]) => !navigation.has(name))
+            .map(([, field]) => field),
+        );
+      }
+      default:
+        return undefined;
+    }
   }
 
   /** `name: TEXT`, `now: DATE_TIME`, `seed: NUMBER` and a `subject` object matched against its entity's model (docs/adr/0037-test-case-trigger-source.md, 0026, 0047). */
@@ -2524,7 +2688,27 @@ class TypeChecker {
         return { kind: "stream", direction: "output" };
       case "result": {
         const action = this.triggerAction();
-        return action === undefined ? UNCHECKED : this.actionResult(action);
+        if (action === undefined) {
+          return UNCHECKED;
+        }
+        if (!this.replying) {
+          return this.actionResult(action);
+        }
+        // An error, and an empty optional, each have a reply of their own, so here there is always a value.
+        const returned = this.returnType(action);
+        if (returned.kind === "void") {
+          if (!quiet) {
+            this.report(
+              error(
+                "void-value",
+                `${action.name.value} returns VOID, so @result never holds a value.`,
+                builtIn.position,
+              ),
+            );
+          }
+          return UNCHECKED;
+        }
+        return returned.kind === "optional" ? returned.inner : returned;
       }
       case "error": {
         // Outside a test case, @error has already been reported as misplaced.

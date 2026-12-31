@@ -3,6 +3,7 @@ import { checkConstants } from './constants.ts';
 import { checkDataStores } from './dataStores.ts';
 import type { Diagnostic } from './diagnostic.ts';
 import { checkEntities, type NavigationField } from './entities.ts';
+import { checkHttpTriggers } from './http.ts';
 import { fileSystemHost, type Host } from './host.ts';
 import { loadProgram, type LoadedProgram } from './modules.ts';
 import { resolveNames, type References } from './resolve.ts';
@@ -33,6 +34,7 @@ export function checkProgram(entry: string, host: Host = fileSystemHost): Checke
   const entities = checkEntities(program, names.references);
   const secrets = checkSecrets(program, names.references);
   const dataStores = checkDataStores(program, names.references, entities.navigation);
+  const http = checkHttpTriggers(program, names.references);
   const types = checkTypes({ ...program, references: names.references, locals: bodies.locals, navigation: entities.navigation });
   const constants = checkConstants({ ...program, references: names.references, locals: bodies.locals });
   const diagnostics: Diagnostic[] = [
@@ -42,6 +44,7 @@ export function checkProgram(entry: string, host: Host = fileSystemHost): Checke
     ...entities.diagnostics,
     ...secrets,
     ...dataStores,
+    ...http,
     ...types.diagnostics,
     ...constants,
   ];

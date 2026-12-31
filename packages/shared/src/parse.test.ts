@@ -760,6 +760,77 @@ test('parses triggers with auth, arguments and parameters blocks', () => {
   );
 });
 
+// ----- HTTP requests: docs/adr/0053-http-requests.md -----
+
+test("parses an HttpRequest trigger's settings, in any order", () => {
+  assert.deepEqual(
+    parseProgram(
+      'trigger CreateTodo on HttpRequest',
+      '    errors',
+      '        // the store has one already',
+      '        Errors::Duplicate := 409',
+      '        EmailNotAllowed := STATUS',
+      '    responseHeaders { "x-resource-type" := "todo" }',
+      '    endpoint POST /todos/{list}/new%20item/ // the path',
+      '    statusCode 201',
+      '    body {',
+      '        id := @result.@id,',
+      '    }',
+      '    arguments',
+      '        endpoint := 1',
+    ),
+    [
+      {
+        type: 'trigger',
+        action: identifier('CreateTodo'),
+        source: identifier('HttpRequest'),
+        errors: [
+          { type: 'errorStatus', error: qualified('Errors', 'Duplicate'), status: number(409) },
+          { type: 'errorStatus', error: identifier('EmailNotAllowed'), status: identifier('STATUS') },
+        ],
+        responseHeaders: { type: 'object', items: [{ type: 'objectItem', name: string('x-resource-type'), value: string('todo') }] },
+        endpoint: {
+          type: 'endpoint',
+          method: 'POST',
+          segments: [
+            { type: 'pathText', value: 'todos' },
+            { type: 'pathParameter', name: identifier('list') },
+            { type: 'pathText', value: 'new%20item' },
+          ],
+          trailingSlash: true,
+        },
+        statusCode: number(201),
+        body: { type: 'object', items: [{ type: 'objectItem', name: identifier('id'), value: member(builtIn('result'), '@id') }] },
+        arguments: [{ type: 'namedValue', name: identifier('endpoint'), value: number(1) }],
+      },
+    ],
+  );
+  const [root] = parseProgram('trigger A on HttpRequest', '    endpoint GET /') as { endpoint: unknown }[];
+  assert.deepEqual(root?.endpoint, { type: 'endpoint', method: 'GET', segments: [] });
+});
+
+test('rejects endpoints and replies that are not well formed', () => {
+  for (const setting of [
+    'endpoint /todos',
+    'endpoint get /todos',
+    'endpoint GET todos',
+    'endpoint GET "/todos"',
+    'endpoint GET /a b',
+    'endpoint GET /{id}.json',
+    'endpoint GET /{}',
+    'endpoint GET /a//b',
+    'endpoint GET /%2',
+    'endpoint GET /%FF',
+    'statusCode',
+    'body @result',
+    'body { a := 1 b := 2 }',
+    'errors',
+    'endpoint GET /a\n    endpoint GET /b',
+  ]) {
+    assert.throws(() => parse(`trigger A on HttpRequest\n    ${setting}`), ParseError, setting);
+  }
+});
+
 test('rejects a trigger with two blocks of the same kind', () => {
   assert.throws(
     () => parse('trigger A on B\n  arguments\n    a := 1\n  arguments\n    b := 2'),

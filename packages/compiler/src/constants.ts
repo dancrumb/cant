@@ -26,6 +26,7 @@ export interface ConstantsInput extends LoadedProgram {
  * - a constant's value, and every parameter of a trigger source or a data store, must be a constant
  *   expression (docs/adr/0023-error-handling.md, 0025, 0034), though a data store's can also
  *   `reveal` a secret (docs/adr/0050-data-stores.md);
+ * - so must each status in an `HttpRequest` trigger (docs/adr/0053-http-requests.md);
  * - a model that is one of an entity's models can't hold entities
  *   (docs/adr/0027-object-shapes.md, 0035);
  * - defaults can't depend on each other in a cycle (docs/adr/0020-action-parameters.md, 0027);
@@ -71,6 +72,17 @@ report(notConstant(offending, `The source parameter ${parameter.name.value}`));
 } else {
 reportPanic(parameter.value);
 }
+          }
+          for (const [status, what] of [
+            [declaration.statusCode, 'The `statusCode`'] as const,
+            ...(declaration.errors ?? []).map((item) => [item.status, "An error's status"] as const),
+          ]) {
+            const offending = status === undefined ? undefined : constants.offending(status);
+            if (offending !== undefined) {
+              report(notConstant(offending, what));
+            } else if (status !== undefined) {
+              reportPanic(status);
+            }
           }
           if (declaration.source.value === 'TestCase') {
             const name = declaration.parameters?.find((parameter) => parameter.name.value === 'name')?.value;

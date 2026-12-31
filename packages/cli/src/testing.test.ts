@@ -283,7 +283,7 @@ test('gives the same random numbers for the same seed, and others without one', 
   assert.equal(new Set(Object.values(given)).size, 3);
 });
 
-const PASSING = (name: string): string[] => ['action Nothing(): VOID', '    body', '        return', ...testCase('Nothing', name), 'trigger Nothing on HttpRequest'];
+const PASSING = (name: string): string[] => ['action Nothing(): VOID', '    body', '        return', ...testCase('Nothing', name), 'trigger Nothing on HttpRequest', '    endpoint GET /nothing'];
 
 test('finds *.test.cant files, chooses by name, and gives the exit code', () => {
   const root = project({

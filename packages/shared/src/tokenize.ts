@@ -213,7 +213,7 @@ interface RawToken {
 
 /** Block headers that stand alone on their line, and the declaration whose block they are in. */
 const BLOCK_HEADERS: Record<string, Set<string>> = {
-  trigger: new Set(['arguments', 'auth', 'parameters', 'assertions']), // 0009, 0025, 0037
+  trigger: new Set(['arguments', 'auth', 'parameters', 'assertions', 'errors']), // 0009, 0025, 0037, 0053
   entity: new Set(['subject', 'models', 'expose', 'hide']), // 0010, 0022
   error: new Set(['data']), // 0023
   dataStore: new Set(['parameters']), // 0050
@@ -224,6 +224,27 @@ const LINE_STARTS: Record<string, Set<string>> = {
   action: new Set(['native']), // 0036
   entity: new Set(['identity', 'group', 'role', 'membership', 'affinity']), // 0010, 0032, 0050
   error: new Set(['data']), // 0023
+  trigger: new Set(['endpoint', 'statusCode', 'responseHeaders']), // 0053
+};
+
+const HTTP_METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'];
+
+/**
+ * 0053: mark the method and path of `endpoint GET /todos/{id}`. A path's text isn't code, so its
+ * words are never keywords, and it is marked as a string is.
+ */
+const markEndpoint = (line: RawToken[]): void => {
+  if (isWord(line[1], ...HTTP_METHODS)) {
+    markKeyword(line[1]);
+  }
+  let inParameter = false;
+  for (const token of line.slice(2)) {
+    if (token.text === '{' || token.text === '}') {
+      inParameter = token.text === '{';
+    } else {
+      token.kind = inParameter ? 'identifier' : 'string';
+    }
+  }
 };
 
 const isWord = (token: RawToken | undefined, ...words: string[]): boolean =>
@@ -372,6 +393,9 @@ markKeyword(line[2]);
       }
       if (line.length > 1 && LINE_STARTS[declaration]?.has(first.text) === true) {
         markKeyword(first);
+        if (declaration === 'trigger' && first.text === 'endpoint') {
+          markEndpoint(line);
+        }
         // 0032: `with` in `membership user in organization with roles`.
         if (first.text === 'membership' && isWord(line[4], 'with')) {
 markKeyword(line[4]);

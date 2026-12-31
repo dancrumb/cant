@@ -30,12 +30,15 @@ test('requires constant expressions for constants and source parameters', () => 
       '    native "./make.js"',
       'action Run(): VOID',
       '    native "./run.js"',
-      'trigger Run on HttpRequest',
+      'trigger Run on Start',
       '    parameters',
       '        path := "${base}/run"',
       '        method := Make()',
+      'trigger Run on HttpRequest',
+      '    endpoint GET /run',
+      '    statusCode Make()',
     ),
-    ['not-constant 8:15', 'not-constant 9:17', 'not-constant 17:19'],
+    ['not-constant 8:15', 'not-constant 9:17', 'not-constant 17:19', 'not-constant 20:16'],
   );
 });
 

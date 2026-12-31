@@ -220,6 +220,7 @@ test('checks built-in values and where they are used', () => {
       'misplaced-built-in 9:24',
       'misplaced-built-in 13:17',
       'misplaced-built-in 15:34',
+      'misplaced-built-in 15:44',
     ],
   );
 });

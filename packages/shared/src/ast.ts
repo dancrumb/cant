@@ -688,9 +688,45 @@ export interface Assertion extends Node {
   message: Expression;
 }
 
+export type HttpMethod = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
+
+/** A segment of a path that is matched as it is written. */
+export interface PathText extends Node {
+  type: 'pathText';
+  position: Position;
+  /** The segment as written, so its percent-encoded bytes are still encoded. */
+  value: string;
+}
+
+/** `{id}` in a path, which stands for one whole segment. */
+export interface PathParameter extends Node {
+  type: 'pathParameter';
+  position: Position;
+  name: Identifier;
+}
+
+/** `endpoint GET /todos/{id}` in an `HttpRequest` trigger (docs/adr/0053-http-requests.md). */
+export interface Endpoint extends Node {
+  type: 'endpoint';
+  position: Position;
+  method: HttpMethod;
+  /** The path's segments. The path `/` has none. */
+  segments: (PathText | PathParameter)[];
+  /** Whether a path with segments ends with `/`. */
+  trailingSlash?: true;
+}
+
+/** `Errors::Duplicate := 409` in an `HttpRequest` trigger's `errors` block (docs/adr/0053-http-requests.md). */
+export interface ErrorStatus extends Node {
+  type: 'errorStatus';
+  position: Position;
+  error: Name;
+  status: Expression;
+}
+
 /**
  * `trigger SayHello on Start`, with optional `auth`, `arguments`, `parameters` and
- * `assertions` blocks.
+ * `assertions` blocks, and the settings that only `HttpRequest` has.
  */
 export interface TriggerDeclaration extends Node {
   type: 'trigger';
@@ -702,6 +738,12 @@ export interface TriggerDeclaration extends Node {
   arguments?: NamedValue[];
   parameters?: NamedValue[];
   assertions?: Assertion[];
+  endpoint?: Endpoint;
+  statusCode?: Expression;
+  /** The reply's body. */
+  body?: ObjectValue;
+  responseHeaders?: ObjectValue;
+  errors?: ErrorStatus[];
 }
 
 // ----- Security: docs/adr/0010-security.md -----
@@ -954,6 +996,10 @@ export type CantNode =
   | Parameter
   | NamedValue
   | Assertion
+  | Endpoint
+  | PathText
+  | PathParameter
+  | ErrorStatus
   | EnumMember
   | Field
   | EntityLine

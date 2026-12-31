@@ -47,7 +47,7 @@ The source has five settings of its own, which no other source can have:
 | Setting | Says | If it is left out |
 | --- | --- | --- |
 | `endpoint` | The method and path that the trigger answers | A compile-time error |
-| `statusCode` | The reply's status, when the action succeeds | 200, or 204 if the action returns `VOID` |
+| `statusCode` | The reply's status, when the action succeeds | 200, or 204 if the action returns `VOID` and there is no `body` |
 | `body` | The reply's body | What the action returned |
 | `responseHeaders` | The reply's headers | Only the interpreter's own |
 | `errors` | The status for each error the action can give | Every error is a 500 |
@@ -142,9 +142,9 @@ How a request is authenticated is left to a later record. Until then, `HttpReque
 
 By default, what the action returns is sent as JSON, with status 200 and no extra headers. If it returns `VOID`, there is nothing to send, so the reply is 204 with no body. If it returns an optional that is empty, the reply is 404.
 
-`statusCode`, `body` and `responseHeaders` each override one part of that, for when the reply should differ from what the action returns. They only apply when the action succeeds. They are worked out after it returns, and only if it gave no error, so in them `@result` has the action's return type, and needs no check for errors. They can also use `@request`, `@subject` and `@now`.
+`statusCode`, `body` and `responseHeaders` each override one part of that, for when the reply should differ from what the action returns. They only apply when the action succeeds. They are worked out after it returns, and only if it didn't give an error or an empty optional, so in them `@result` has the action's return type, without the `?` if it has one, and needs no check. They can also use `@request`, `@subject` and `@now`.
 
-- **`statusCode`** must be a constant expression, and a whole number from 200 to 299. With 204, nothing is sent, so it can't be used with a `body`.
+- **`statusCode`** must be a constant expression, and a whole number from 200 to 299. With 204, nothing is sent, so it can't be used with a `body`. An action that returns `VOID` can have a `body`, and then the default is 200.
 - **`body`** is an object value, and is sent as JSON. It says exactly which fields are sent. A reply that isn't an object, such as a list, is sent by leaving `body` out.
 - **`responseHeaders`** gives each header a value that can be converted to text ([ADR 0011](0011-converting-values-to-text.md)). Names ignore case, so giving one twice is a compile-time error, as is one that isn't a valid header name, or that the interpreter sets itself: `Content-Type`, `Content-Length`, `Transfer-Encoding` and `Connection`. A value that a header can't hold, such as one with a line break, makes the reply a 500.
 
@@ -156,7 +156,7 @@ Values are written as they are read from JSON, with these additions:
 - **A page** is an object with `items`, `total`, `offset` and `size`.
 - **An empty optional** is left out when it is an object's member, so `dueDate := @result.dueDate` needs no check.
 
-A reply that would hold a `SECRET`, a `FILE` or a stream is a compile-time error, whether it comes from `body` or from what the action returns.
+A reply that would hold a `SECRET`, a `FILE`, a stream or the whole of `@subject` is a compile-time error, whether it comes from `body`, from what the action returns, or from the data of an error in `errors`.
 
 #### Errors
 

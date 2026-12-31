@@ -111,6 +111,7 @@ return undefined;
       return at.name === node ? { type: 'property' } : undefined;
     case 'argument':
     case 'namedValue':
+    case 'pathParameter':
       return at.name === node ? { type: 'parameter' } : undefined;
     case 'namespace':
       return { type: 'namespace', modifiers: ['declaration'] };

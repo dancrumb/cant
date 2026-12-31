@@ -79,7 +79,7 @@ export type References = Map<Name, ModuleSymbol>;
  * - the errors in `raises` clauses, and in `raise` statements;
  * - the named `data` model of an error, and the models in an entity's `models` block;
  * - the entities at each end of a relation, and in `@subject is <type>`;
- * - the action each trigger runs;
+ * - the action each trigger runs, and the errors it gives a status to (docs/adr/0053-http-requests.md);
  * - the store of each secret, and the store that another store is (docs/adr/0049-secrets.md);
  * - the data store each entity has an affinity with, and the one another data store is declared `from`
  *   (docs/adr/0050-data-stores.md);
@@ -399,7 +399,22 @@ resolve(model, namespace, 'model');
         break;
       case 'trigger':
         resolve(declaration.action, namespace, 'action');
-        walk([declaration.auth, declaration.arguments, declaration.parameters, declaration.assertions], namespace);
+        for (const { error: name } of declaration.errors ?? []) {
+          resolve(name, namespace, 'error');
+        }
+        walk(
+          [
+            declaration.auth,
+            declaration.arguments,
+            declaration.parameters,
+            declaration.assertions,
+            declaration.statusCode,
+            declaration.body,
+            declaration.responseHeaders,
+            declaration.errors?.map(({ status }) => status),
+          ],
+          namespace,
+        );
         break;
       default:
         break;

@@ -10,6 +10,7 @@ import {
   type CompiledEntity,
   type CompiledExpression,
   type CompiledField,
+  type CompiledHttp,
   type CompiledProgram,
   type CompiledRelation,
   type CompiledSecret,
@@ -18,6 +19,7 @@ import {
   type CompiledTrigger,
   type CompiledTypeRef,
   type Condition,
+  type Endpoint,
   type EntityDeclaration,
   type Expression,
   type Field,
@@ -41,6 +43,7 @@ import type { Diagnostic } from './diagnostic.ts';
 import { exposedFields } from './entities.ts';
 import { ConstantValues } from './evaluate.ts';
 import { fileSystemHost, type Host } from './host.ts';
+import { itemName, numberOf } from './http.ts';
 import { symbolOf, type Module, type ModuleSymbol } from './modules.ts';
 import { checkProgram, type CheckedProgram } from './program.ts';
 import { implementedStore, secretsNamed } from './secrets.ts';
@@ -569,7 +572,30 @@ args[argument.name.value] = this.expression(argument.value, frame);
         test: this.expression(assertion.test, frame),
         message: this.expression(assertion.message, frame),
       })),
+      ...(trigger.endpoint !== undefined && { http: this.http(trigger, trigger.endpoint, frame) }),
       position: this.position(trigger.position),
+    };
+  }
+
+  /** An `HttpRequest` trigger's settings (docs/adr/0053-http-requests.md). */
+  private http(trigger: TriggerDeclaration, endpoint: Endpoint, frame: Frame): CompiledHttp {
+    const status = (value: Expression): number => numberOf(this.values.value(value)) ?? 500;
+    const action = this.checked.references.get(trigger.action)?.declaration;
+    const sendsNothing = action?.type === 'action' && action.returnType.type === 'voidType' && trigger.body === undefined;
+    return {
+      method: endpoint.method,
+      segments: endpoint.segments.map((segment) =>
+        segment.type === 'pathText' ? { text: decodeURIComponent(segment.value) } : { parameter: segment.name.value },
+      ),
+      trailingSlash: endpoint.trailingSlash === true,
+      statusCode: trigger.statusCode === undefined ? (sendsNothing ? 204 : 200) : status(trigger.statusCode),
+      ...(trigger.body !== undefined && { body: this.expression(trigger.body, frame) }),
+      // As in a template, each value is converted to text.
+      headers: (trigger.responseHeaders?.items ?? []).map((item) => [
+        itemName(item) ?? '',
+        { type: 'template', parts: [this.expression(item.value, frame)], position: this.position(item.value.position) },
+      ]),
+      errors: Object.fromEntries((trigger.errors ?? []).map((item) => [this.reference(item.error), status(item.status)])),
     };
   }
 

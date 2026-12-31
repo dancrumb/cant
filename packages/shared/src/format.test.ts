@@ -215,6 +215,45 @@ test("keeps a trigger's blocks and an action's errors in source order", () => {
   );
 });
 
+test("formats an HttpRequest trigger's settings, in source order", () => {
+  formatsTo(
+    lines(
+      'trigger A on HttpRequest',
+      '  endpoint   GET   /todos/{id}/  // one',
+      '  statusCode   200',
+      '  // what is sent',
+      '  body   { id:=@result.@id }',
+      '  arguments',
+      '    id:=@request.path.id',
+      '  responseHeaders{',
+      '    "x-a":="b"   // why',
+      '  }',
+      '  errors',
+      '    // taken',
+      '    Errors::Duplicate:=409',
+      'trigger B on HttpRequest',
+      '  endpoint GET /',
+    ),
+    lines(
+      'trigger A on HttpRequest',
+      '    endpoint GET /todos/{id}/  // one',
+      '    statusCode 200',
+      '    // what is sent',
+      '    body { id := @result.@id }',
+      '    arguments',
+      '        id := @request.path.id',
+      '    responseHeaders {',
+      '        "x-a" := "b",  // why',
+      '    }',
+      '    errors',
+      '        // taken',
+      '        Errors::Duplicate := 409',
+      'trigger B on HttpRequest',
+      '    endpoint GET /',
+    ),
+  );
+});
+
 test('formats entities, errors, permissions and relations', () => {
   formatsTo(
     lines(

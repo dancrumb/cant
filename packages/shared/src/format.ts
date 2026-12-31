@@ -382,34 +382,42 @@ class Printer {
     );
 
     // The tree keeps the blocks by kind, so put them back in source order.
-    const settings: { keyword: string; items: Node[]; print: (item: Node) => Doc }[] = [];
-    if (node.auth !== undefined) {
-      settings.push({ keyword: 'auth', items: [node.auth], print: (item) => this.expression(item as Ast.Expression) });
-    }
-    for (const keyword of ['arguments', 'parameters'] as const) {
-      const values = node[keyword];
-      if (values !== undefined) {
-        settings.push({ keyword, items: values, print: (item) => this.namedValue(item as Ast.NamedValue) });
+    const settings: { start: number; doc: Doc }[] = [];
+    const block = <Item extends Node>(keyword: string, items: Item[] | undefined, print: (item: Item) => Doc): void => {
+      if (items !== undefined) {
+        const start = firstStart(items);
+        settings.push({ start, doc: withBlock(this.keyword(keyword, this.tokenBefore(start)), items.map(print)) });
       }
+    };
+    const line = (keyword: string, value: Ast.Expression | undefined): void => {
+      if (value !== undefined) {
+        const start = startOf(value);
+        settings.push({ start, doc: cat(this.keyword(`${keyword} `, this.tokenBefore(start)), this.expression(value)) });
+      }
+    };
+    block('auth', node.auth && [node.auth], (rule) => this.expression(rule));
+    block('arguments', node.arguments, (value) => this.namedValue(value));
+    block('parameters', node.parameters, (value) => this.namedValue(value));
+    block('assertions', node.assertions, (assertion) => cat(this.item(assertion.test), text(', '), this.expression(assertion.message)));
+    if (node.endpoint !== undefined) {
+      settings.push({ start: startOf(node.endpoint), doc: this.endpoint(node.endpoint) });
     }
-    if (node.assertions !== undefined) {
-      settings.push({
-        keyword: 'assertions',
-        items: node.assertions,
-        print: (item) => {
-          const assertion = item as Ast.Assertion;
-          return cat(this.item(assertion.test), text(', '), this.expression(assertion.message));
-        },
-      });
-    }
-    settings.sort((a, b) => firstStart(a.items) - firstStart(b.items));
+    line('statusCode', node.statusCode);
+    line('body', node.body);
+    line('responseHeaders', node.responseHeaders);
+    block('errors', node.errors, (item) => cat(this.name(item.error), text(' := '), this.expression(item.status)));
+    settings.sort((a, b) => a.start - b.start);
 
     return withBlock(
       header,
-      settings.map(({ keyword, items, print }) =>
-        withBlock(this.keyword(keyword, this.tokenBefore(firstStart(items))), items.map(print)),
-      ),
+      settings.map(({ doc }) => doc),
     );
+  }
+
+  private endpoint(node: Ast.Endpoint): Doc {
+    const segments = node.segments.map((segment) => `/${segment.type === 'pathText' ? segment.value : `{${segment.name.value}}`}`);
+    const path = segments.length === 0 ? '/' : `${segments.join('')}${node.trailingSlash === true ? '/' : ''}`;
+    return text(`endpoint ${node.method} ${path}`, startOf(node), endOf(node));
   }
 
   private namedValue(node: Ast.NamedValue): Doc {

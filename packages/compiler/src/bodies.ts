@@ -39,16 +39,19 @@ const BUILT_INS = new Set([
 const ANYWHERE = ['subject', 'now', 'stdin', 'stdout', 'stderr'];
 
 /** Where an expression is, which decides the built-in values it can use. */
-type Context = 'action' | 'field' | 'constant' | 'trigger' | 'source parameters' | 'store parameters' | 'assertions';
+type Context = 'action' | 'field' | 'constant' | 'trigger' | 'source parameters' | 'store parameters' | 'statuses' | 'reply' | 'assertions';
 
 const ALLOWED_BUILT_INS: Record<Context, ReadonlySet<string>> = {
   action: new Set(ANYWHERE),
   field: new Set(ANYWHERE),
-  // A constant, and a source's or a data store's parameters, must be constant expressions, which built-ins never are.
+  // A constant, a source's or a data store's parameters, and a reply's status, must be constant expressions, which built-ins never are.
   constant: new Set(),
   'source parameters': new Set(),
   'store parameters': new Set(),
-  trigger: new Set([...ANYWHERE, 'result', 'request', 'message']),
+  statuses: new Set(),
+  trigger: new Set([...ANYWHERE, 'request', 'message']),
+  // The `body` and `responseHeaders` of an `HttpRequest` trigger (docs/adr/0053-http-requests.md).
+  reply: new Set(['subject', 'now', 'result', 'request']),
   assertions: new Set([...ANYWHERE, 'result', 'error', 'request', 'message']),
 };
 
@@ -59,7 +62,7 @@ const WHERE: Record<string, string> = {
   stdin: 'in any trigger or action, but not in a constant expression',
   stdout: 'in any trigger or action, but not in a constant expression',
   stderr: 'in any trigger or action, but not in a constant expression',
-  result: 'only in a trigger',
+  result: "only in a test case's `assertions`, and in the `body` and `responseHeaders` of an HttpRequest trigger",
   request: 'only in a trigger on a source that provides it',
   message: 'only in a trigger on a source that provides it',
   error: "only in a test case's `assertions`",
@@ -238,6 +241,19 @@ this.expression(argument.value, scope);
         (declaration.arguments ?? []).map((argument) => ({ name: argument.name, position: argument.position })),
         declaration.action.position,
       );
+    }
+
+    this.context = 'statuses';
+    for (const status of [declaration.statusCode, ...(declaration.errors ?? []).map((item) => item.status)]) {
+      if (status !== undefined) {
+        this.expression(status, scope);
+      }
+    }
+    this.context = 'reply';
+    for (const value of [declaration.body, declaration.responseHeaders]) {
+      if (value !== undefined) {
+        this.expression(value, scope);
+      }
     }
 
     this.context = 'assertions';
@@ -478,7 +494,7 @@ this.expression(expression.group, scope);
    */
   private dataExpression(expression: DataExpression, scope: Scope): void {
     // Where only constant expressions are allowed, this is reported as one that isn't constant.
-    if (!this.inBody && this.context !== 'constant' && this.context !== 'source parameters' && this.context !== 'store parameters') {
+    if (!this.inBody && !['constant', 'source parameters', 'store parameters', 'statuses'].includes(this.context)) {
       const keyword = expression.type === 'deleteEntity' ? 'delete' : expression.type;
       this.report(
         error('misplaced-operation', `\`${keyword}\` can only be used in an action's body. Put it in an action, and call that here.`, expression.position),

@@ -405,7 +405,7 @@ IfStatement
       return u('if', { test, position: toPosition(location()) }, alternate === null ? [consequent] : [consequent, alternate]);
     }
 
-// ----- Triggers: docs/adr/0009-triggers.md, docs/adr/0025-trigger-sources.md -----
+// ----- Triggers: docs/adr/0009-triggers.md, docs/adr/0025-trigger-sources.md, docs/adr/0053-http-requests.md -----
 
 Trigger
   = TriggerKeyword __ action:Name __ OnKeyword __ source:Identifier
@@ -415,7 +415,7 @@ Trigger
     )? {
       const fields = {};
       for (const { kind, value } of settings ?? []) {
-        if (kind in fields) error(`A trigger can only have one \`${kind}\` block.`);
+        if (kind in fields) error(`A trigger can only have one \`${kind}\`.`);
         fields[kind] = value;
       }
       return u('trigger', { action, source, ...fields, position: toPosition(location()) });
@@ -428,6 +428,53 @@ TriggerSetting
   / ArgumentsKeyword value:NamedValueBlock { return { kind: 'arguments', value }; }
   / ParametersKeyword value:NamedValueBlock { return { kind: 'parameters', value }; }
   / AssertionsKeyword value:AssertionBlock { return { kind: 'assertions', value }; }
+  / value:Endpoint { return { kind: 'endpoint', value }; }
+  / StatusCodeKeyword __ value:Expression { return { kind: 'statusCode', value }; }
+  / BodyKeyword _ value:ObjectValue { return { kind: 'body', value }; }
+  / ResponseHeadersKeyword _ value:ObjectValue { return { kind: 'responseHeaders', value }; }
+  / ErrorsKeyword value:ErrorStatusBlock { return { kind: 'errors', value }; }
+
+// The settings of an `HttpRequest` trigger (docs/adr/0053-http-requests.md). That no other source
+// can have them is left to later passes.
+Endpoint
+  = EndpointKeyword __ method:Method __ path:EndpointPath {
+      return u('endpoint', { method, ...path, position: toPosition(location()) });
+    }
+
+Method
+  = method:$("GET" / "POST" / "PUT" / "PATCH" / "DELETE") !IdentifierPart { return method; }
+
+// `/todos/{id}`. A path isn't a string, so it has no quotes and no interpolations.
+EndpointPath "path"
+  = "/" rest:(
+      head:PathSegment tail:("/" @PathSegment)* slash:"/"? {
+        return { segments: [head, ...tail], ...(slash !== null && { trailingSlash: true }) };
+      }
+    )? {
+      return rest ?? { segments: [] };
+    }
+
+PathSegment
+  = "{" name:Identifier "}" { return u('pathParameter', { name, position: toPosition(location()) }); }
+  / value:$([A-Za-z0-9\-._~] / "%" [0-9A-Fa-f] [0-9A-Fa-f])+ {
+      try {
+        decodeURIComponent(value);
+      } catch {
+        error(`The percent-encoded bytes in "${value}" aren't text in UTF-8.`);
+      }
+      return u('pathText', { value, position: toPosition(location()) });
+    }
+
+ErrorStatusBlock
+  = Newline Indent first:(Samedent @ErrorStatus)? rest:(Newline Samedent @ErrorStatus)* Dedent
+    &{ return first !== null; } {
+      return [first, ...rest];
+    }
+
+ErrorStatus
+  = name:Name _ ":=" _ status:Expression {
+      return u('errorStatus', { error: name, status, position: toPosition(location()) });
+    }
 
 // A `TestCase` trigger's assertions, each a condition and a message
 // (docs/adr/0037-test-case-trigger-source.md). That only a `TestCase` trigger can have them is
@@ -1228,6 +1275,10 @@ ParametersKeyword  = "parameters"  !IdentifierPart  // in a trigger's or a dataS
 HasKeyword         = "has"         !IdentifierPart  // in a permissions declaration
 NativeKeyword      = "native"      !IdentifierPart  // in an action's block
 AssertionsKeyword  = "assertions"  !IdentifierPart  // in a trigger's block
+EndpointKeyword    = "endpoint"    !IdentifierPart  // in a trigger's block
+StatusCodeKeyword  = "statusCode"  !IdentifierPart  // in a trigger's block
+ResponseHeadersKeyword = "responseHeaders" !IdentifierPart  // in a trigger's block
+ErrorsKeyword      = "errors"      !IdentifierPart  // in a trigger's block
 CanKeyword         = "can"         !IdentifierPart  // in a predicate
 IsKeyword          = "is"          !IdentifierPart  // in a predicate
 WithinKeyword      = "within"      !IdentifierPart  // in a predicate

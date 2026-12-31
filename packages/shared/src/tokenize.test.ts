@@ -339,6 +339,28 @@ test('tokenizes contextual keywords only where they are special', () => {
   ]);
 });
 
+test("treats an HttpRequest trigger's settings as keywords only in its block, and never a path's words", () => {
+  const source = [
+    'trigger A on HttpRequest',
+    '    endpoint GET /body/in/{id}',
+    '    statusCode 201',
+    '    body {',
+    '        errors := 1',
+    '    }',
+    '    responseHeaders { endpoint := "a" }',
+    '    errors',
+    '        errors := 409',
+    '    arguments',
+    '        statusCode := GET',
+  ].join('\n');
+  const tokens = describeTokens(source);
+  assert.deepEqual(
+    tokens.filter((token) => token.startsWith('keyword:')),
+    ['trigger', 'on', 'endpoint', 'GET', 'statusCode', 'body', 'responseHeaders', 'errors', 'arguments'].map((word) => `keyword:${word}`),
+  );
+  assert.deepEqual(tokens.slice(6, 14), ['string:/', 'string:body', 'string:/', 'string:in', 'string:/', 'punctuation:{', 'identifier:id', 'punctuation:}']);
+});
+
 test('tokenizes DATE_TIME and DURATION literals', () => {
   assert.deepEqual(describeTokens('DATE_TIME("2026-11-21T09:30:00Z") + DURATION("PT1H")'), [
     'keyword:DATE_TIME',
