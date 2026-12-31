@@ -19,16 +19,18 @@ ConstDeclaration = ConstKeyword, Identifier, [":", TypeRef], ":=", Expression ;
 const apiBase := "/api/v1"
 const defaultStatus: InvoiceStatus := "draft"
 
-trigger GetInvoice on HttpRequest
-    parameters
-        path := "${apiBase}/invoices/{id}"
+trigger CreateInvoice on HttpRequest
+    endpoint POST /invoices
+    responseHeaders {
+        location := "${apiBase}/invoices/${@result.@id}",
+    }
 ```
 
 A constant can declare its type, after a `:`, as a parameter does ([ADR 0007](0007-actions.md)). Its value must then have a type compatible with the declared type, as an argument must with its parameter's ([ADR 0020](0020-action-parameters.md)), so `defaultStatus` above holds the `InvoiceStatus` value `"draft"` ([ADR 0013](0013-enums.md)). A constant that does not declare its type has the type of its value.
 
 Like other top-level declarations, a constant can be exported from its module and imported into another ([ADR 0005](0005-module-namespaces.md), [ADR 0006](0006-imports.md)), and used there with its namespace, as in `config::apiBase`.
 
-A string that only interpolates constant expressions, such as `"${apiBase}/invoices/{id}"`, is itself a constant expression ([ADR 0023](0023-error-handling.md)), so it can be used in a trigger's parameters.
+A string that only interpolates constant expressions, such as `"${apiBase}/invoices"`, is itself a constant expression ([ADR 0023](0023-error-handling.md)), so it can be used in a trigger's parameters.
 
 A constant's value must be a constant expression ([ADR 0023](0023-error-handling.md)), so the compiler knows it, and nothing has to run, or can fail, when the program starts. A value that is not a constant expression, such as a call to an action, is a compile-time error. Array, map and set values ([ADR 0021](0021-collections.md)) are not constant expressions, so a constant cannot hold a collection. An object value whose members' values are all constant expressions is one ([ADR 0023](0023-error-handling.md)), so a constant can hold an object, whether it is used as an anonymous model or as a model with matching fields ([ADR 0027](0027-object-shapes.md)):
 

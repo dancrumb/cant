@@ -40,7 +40,7 @@ Its TypeScript types are declared in `@dancrumb/cant-shared` ([ADR 0002](0002-sh
 ```ts
 interface CompiledProgram {
   /** The version of this structure. */
-  format: 5;
+  format: 6;
   /** Identifies this build, so that its source map can be matched with it. */
   build: string;
   /** The entry module. */
@@ -283,7 +283,7 @@ The compiler doesn't otherwise change the code: it doesn't optimise it, or reord
 
 #### Triggers
 
-`triggers` holds only the entry module's triggers, since triggers in imported modules never take effect ([ADR 0006](0006-imports.md)). Each names its action's symbol, its source, its parameters as constant values, and its arguments, `auth` rule and assertions as code. `TestCase` triggers are included like any other. The interpreter decides which sources fire, so it skips them unless it is running the program's tests ([ADR 0037](0037-test-case-trigger-source.md)).
+`triggers` holds only the entry module's triggers, since triggers in imported modules never take effect ([ADR 0006](0006-imports.md)). Each names its action's symbol, its source, its parameters as constant values, and its arguments, `auth` rule and assertions as code. An `HttpRequest` trigger also holds its endpoint, its statuses as constant values, and its reply's body and headers as code ([ADR 0053](0053-http-requests.md)). `TestCase` triggers are included like any other. The interpreter decides which sources fire, so it skips them unless it is running the program's tests ([ADR 0037](0037-test-case-trigger-source.md)).
 
 ### Source maps
 
@@ -291,7 +291,7 @@ Alongside a compiled program, the compiler produces a **source map**, which hold
 
 ```ts
 interface SourceMap {
-  format: 5;
+  format: 6;
   /** The build of the compiled program this source map belongs to. */
   build: string;
   /** Each module's source, by its module ID. */

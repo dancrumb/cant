@@ -14,7 +14,7 @@ Earlier ADRs already constrain how facets are used:
 - Deriving a facet can be expensive and can fail ([ADR 0017](0017-faceted-types.md)), and a failure panics ([ADR 0023](0023-error-handling.md)).
 - Reading a navigation field loads the entities at its far end, so it derives a facet ([ADR 0035](0035-entity-relationships.md)).
 - A faceted value's identifier decides its equality and its text ([ADR 0017](0017-faceted-types.md)).
-- An entity's `@id` and `@entity` cannot be read in Cant code ([ADR 0022](0022-entities.md), [ADR 0024](0024-built-in-values.md)).
+- An entity's `@id` can be read, as in `customer.@id`, but its `@entity` cannot ([ADR 0022](0022-entities.md), [ADR 0024](0024-built-in-values.md)).
 - Native code reaches a `FILE`'s facets through the `CantFile` methods `url()`, `stream()` and `blob()`, and can create a `FILE` from any one of them ([ADR 0036](0036-native-modules.md)).
 
 ## Decision
@@ -34,7 +34,7 @@ A program can pass a faceted value to actions, return it, hold it in an identifi
 | Reading a navigation field ([ADR 0035](0035-entity-relationships.md)) | The contents of the entity, and of the entities at the far end |
 | Passing a `FILE` to a native action, such as one in `cant::IO` | Whichever facets the native code asks for, with `url()`, `stream()` and `blob()` ([ADR 0036](0036-native-modules.md)) |
 
-A `FILE`'s identifier is its URL, which it always has, even if it is a `data:` URL ([ADR 0017](0017-faceted-types.md)). So comparing a `FILE` or converting one to text never derives a facet, and never fails. Likewise, an entity always has its `@id`.
+A `FILE`'s identifier is its URL, which it always has, even if it is a `data:` URL ([ADR 0017](0017-faceted-types.md)). So comparing a `FILE` or converting one to text never derives a facet, and never fails. Likewise, an entity always has its `@id`, so reading `customer.@id` never loads its contents.
 
 ### Reading a `FILE`'s contents
 
@@ -45,7 +45,7 @@ Cant code can't read a `FILE`'s contents, or its URL, size or media type, itself
 Cant code can't create a faceted value from a facet. In particular:
 
 - A `TEXT` holding a URL can't be used where a `FILE` is expected. A program that has a URL and needs a `FILE` calls a native action that makes one ([ADR 0036](0036-native-modules.md)).
-- A program can never hold an entity's `@id` ([ADR 0024](0024-built-in-values.md)), so it can never make an entity from one.
+- A program can read an entity's `@id`, but only as a `TEXT` ([ADR 0024](0024-built-in-values.md)), and it can't make an entity from one.
 
 Faceted values still come only from where earlier ADRs say: triggers and built-in keywords for `FILE`s ([ADR 0015](0015-files.md)), native code ([ADR 0036](0036-native-modules.md)), and, for entities, the keywords for creating and finding them ([ADR 0051](0051-storing-and-finding-entities.md)).
 

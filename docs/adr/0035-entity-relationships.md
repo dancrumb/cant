@@ -82,7 +82,7 @@ Here `user.reports` is a `SET(User)`, and `user.manager` is a `User?`. As in any
 
 ### Entity-typed fields
 
-A model's field can have an entity type, as in `owner: User`, or a type that holds entities, such as `[User]` or another model with an entity-typed field ([ADR 0027](0027-object-shapes.md)). Such a model is used as a value: as a parameter's or a return type, in a request body or an event's message ([ADR 0024](0024-built-in-values.md)), or as an error's `data` ([ADR 0023](0023-error-handling.md)). A field that holds an entity holds the entity value itself, with its `@id` and, once loaded, its contents ([ADR 0029](0029-accessing-facets.md)).
+A model's field can have an entity type, as in `owner: User`, or a type that holds entities, such as `[User]` or another model with an entity-typed field ([ADR 0027](0027-object-shapes.md)). Such a model is used as a value: as a parameter's or a return type, in an event's message ([ADR 0024](0024-built-in-values.md)), or as an error's `data` ([ADR 0023](0023-error-handling.md)). A field that holds an entity holds the entity value itself, with its `@id` and, once loaded, its contents ([ADR 0029](0029-accessing-facets.md)).
 
 ```cant
 model InvoiceRequest
@@ -126,7 +126,7 @@ Earlier ADRs also apply:
 
 - An entity is a faceted type with two facets, its identifier `@id` and its contents. Two entities are equal when they have the same type and `@id` ([ADR 0017](0017-faceted-types.md), [ADR 0022](0022-entities.md)).
 - Each entity type is its own type, so a navigation field of type `User` can only hold a `User` ([ADR 0022](0022-entities.md)).
-- `@id` cannot be read in Cant code ([ADR 0024](0024-built-in-values.md)), so a program links entities through navigation fields, never through identifiers.
+- A program can read an `@id`, but can't make an entity from one ([ADR 0024](0024-built-in-values.md)), so it links entities through navigation fields, never through identifiers.
 
 ## Deferred
 
@@ -140,5 +140,5 @@ Earlier ADRs also apply:
 - Both ends change together, so a relationship is never seen from one end but not the other.
 - Cardinality is checked at compile time where the compiler can tell, and always at runtime. Since Cant has no transactions, two changes at the same moment can still break one ([ADR 0050](0050-data-stores.md)). The cost is that many changes to relationships, and many deletes, can raise `CardinalityViolation`, which actions must list or ignore.
 - Far ends are loaded when read, so obtaining an entity stays cheap, but each navigation field read can fail, and panics when it does.
-- Models used as values can hold entities, so a request, a message or an action's parameters can refer to stored records directly. Models that make up entities can't, so relationships are still the only way to link stored entities, and every link has both ends and both cardinalities.
+- Models used as values can hold entities, so a message or an action's parameters can refer to stored records directly. Models that make up entities can't, so relationships are still the only way to link stored entities, and every link has both ends and both cardinalities.
 - `relation` becomes a keyword reserved everywhere, and the parser needs to support relations.

@@ -68,7 +68,7 @@ An object holds values by name.
 MapType      = "{", TypeRef, "}" ;
 ObjectValue  = "{", [ObjectItem, {",", ObjectItem}, [","]], "}" ;
 ObjectItem   = (Identifier | ?keyword? | StringLiteral | BuiltIn), ":=", Expression ;
-Member       = Expression, ".", (Identifier | ?keyword?) ;
+Member       = Expression, ".", (Identifier | ?keyword? | "@id") ;
 ```
 
 ```cant

@@ -23,9 +23,15 @@ Cant's built-in values are the ones listed here: `@subject`, `@anonymous`, `@def
 - `@subject` has an unnamed built-in type with the fields `entityName: TEXT` and `identityFields: [TEXT]`, and `@subject is <type>` narrows it to that subject entity ([ADR 0010](0010-security.md)).
 - `@anonymous` stands for no subject, and `@defined` is its opposite, for any subject that is not anonymous. So `@subject is @defined` is `true` exactly when `@subject is @anonymous` is `false` ([ADR 0010](0010-security.md)).
 - `@anonymous` and `@defined` are the only built-in values that can be a `SubjectType` ([ADR 0009](0009-triggers.md)).
-- `@id` is provided for every entity by the data store that holds it ([ADR 0017](0017-faceted-types.md), [ADR 0050](0050-data-stores.md)). It cannot be read in Cant code: a program has no way to write `@id` to get an entity's identifier, so `user.@id` is an error. The interpreter still uses it, to compare entities and to load their contents ([ADR 0017](0017-faceted-types.md)).
-- `@entity` is provided by the interpreter for every entity, and holds the entity's specific type ([ADR 0022](0022-entities.md)). Like `@id`, it cannot be read in Cant code, so `user.@entity` is an error. The interpreter uses it to resolve an entity's type at runtime, such as for `instanceOf` ([ADR 0033](0033-unknown-type.md)) and equality ([ADR 0017](0017-faceted-types.md)).
-  - An `EntityId` is a `TEXT` under the covers. It stays an internal type that a program cannot name or read ([ADR 0022](0022-entities.md)), but when an entity is converted to text, it is written as that `TEXT` ([ADR 0011](0011-converting-values-to-text.md)).
+- `@id` is provided for every entity by the data store that holds it ([ADR 0017](0017-faceted-types.md), [ADR 0050](0050-data-stores.md)). It is a `TEXT`, and is read as a member of an entity, as in `user.@id`:
+  - It can be read from any value whose type is an entity, including `@subject` once it is narrowed to one. Reading it from anything else is a compile-time error, and so is `@id` on its own.
+  - Reading it never loads the entity's contents, and never fails ([ADR 0029](0029-accessing-facets.md)).
+  - It can't be assigned, since the store chooses it.
+  - It is an ordinary `TEXT` once read, so it no longer says which entity type it came from. A program can't make an entity from it.
+  - The interpreter also uses it, to compare entities and to load their contents ([ADR 0017](0017-faceted-types.md)).
+
+  An earlier version of this record made `@id` unreadable, without giving a reason. It is readable because a client outside the program needs an entity's `@id` to ask for it again, as in `GET /todos/{id}` ([ADR 0053](0053-http-requests.md)). It was never secret either, since converting an entity to text already gave it ([ADR 0011](0011-converting-values-to-text.md)). A program still can't turn an `@id` into an entity, so entities are still linked through navigation fields ([ADR 0035](0035-entity-relationships.md)).
+- `@entity` is provided by the interpreter for every entity, and holds the entity's specific type ([ADR 0022](0022-entities.md)). Unlike `@id`, it cannot be read in Cant code, so `user.@entity` is an error. The interpreter uses it to resolve an entity's type at runtime, such as for `instanceOf` ([ADR 0033](0033-unknown-type.md)) and equality ([ADR 0017](0017-faceted-types.md)).
 - `@result` is defined in every trigger, whatever its source, and holds what the action the trigger runs returned ([ADR 0009](0009-triggers.md)).
   - Its type is always an error return type ([ADR 0023](0023-error-handling.md)). If the action has an error return type, `@result` has that type, and holds either the action's value or the error it ended with. Otherwise, `@result` has an error return type whose value type is the action's return type and which has no errors, so it always holds the value the action returned.
   - When the action's return type is `VOID`, `@result` never holds a value, as with any result whose value type is `VOID` ([ADR 0012](0012-base-types.md), [ADR 0023](0023-error-handling.md)). For an action declared `: VOID raises SaveFailed`, `@result` holds either a `SaveFailed` or nothing at all, and once `SaveFailed` has been ruled out, using `@result` as a value is a compile-time error. It never holds `NOTHING`, which only an optional can hold ([ADR 0014](0014-optionals.md)).
@@ -34,22 +40,20 @@ Cant's built-in values are the ones listed here: `@subject`, `@anonymous`, `@def
 
   | Field | Holds | Type of each member |
   | --- | --- | --- |
-  | `@request.body.<fieldName>` | The fields of the request's JSON body | The type of that field in the body's model, which the trigger declares |
-  | `@request.path.<paramName>` | The path parameters, named by `{paramName}` in the path | `TEXT` |
+  | `@request.body.<fieldName>` | The fields of the request's JSON body | The type of the action's parameter that the field is given to ([ADR 0053](0053-http-requests.md)) |
+  | `@request.path.<paramName>` | The path parameters, named by `{paramName}` in the path | `TEXT`, or an entity when given to a parameter of that type ([ADR 0053](0053-http-requests.md)) |
   | `@request.query.<paramName>` | The values in the query string | `TEXT?` |
   | `@request.files.<fieldName>` | The uploaded files ([ADR 0015](0015-files.md)) | `FILE?` |
 
-  A path parameter is always present, since a request only matches the trigger when its path does. The trigger's `path` parameter is a constant expression ([ADR 0025](0025-trigger-sources.md)), so the compiler knows its parameters, and reading one it does not name, such as `@request.path.name` for the path `"/invoices/{id}"`, is a compile-time error.
+  A path parameter is always present, since a request only matches the trigger when its path does. The trigger's `endpoint` writes the path out ([ADR 0053](0053-http-requests.md)), so the compiler knows its parameters, and reading one it does not name, such as `@request.path.name` for the path `/invoices/{id}`, is a compile-time error.
 
   Reading a query value or file that the request does not have gives an empty optional, as reading a map member does ([ADR 0021](0021-collections.md)). So such a value can only be passed to an optional parameter, or checked first ([ADR 0020](0020-action-parameters.md)).
 
   ```cant
   trigger ShowInvoice on HttpRequest
-      parameters
-          method := "GET"
-          path := "/invoices/{id}"
+      endpoint GET /invoices/{id}
       arguments
-          invoiceId := @request.path.id
+          invoice := @request.path.id
           page := @request.query.page
   ```
 
@@ -62,17 +66,16 @@ Cant's built-in values are the ones listed here: `@subject`, `@anonymous`, `@def
 | `@stdin`, `@stdout`, `@stderr` | Anywhere: in any trigger and any action, but not in a constant expression ([ADR 0040](0040-standard-streams.md)) |
 | `@anonymous`, `@defined` | Only in an `is` predicate about `@subject`, as its `SubjectType` ([ADR 0009](0009-triggers.md)) |
 | `@all` | Only in an entity's `expose` and `hide` blocks ([ADR 0022](0022-entities.md)), and in `raises @all` ([ADR 0023](0023-error-handling.md)) |
-| `@result` | Only in a trigger, whatever its source |
+| `@result` | Only in a trigger: in the `assertions` of a `TestCase` ([ADR 0037](0037-test-case-trigger-source.md)), and in the `body` and `responseHeaders` of an `HttpRequest` ([ADR 0053](0053-http-requests.md)) |
 | `@error` | Only in the `assertions` of a trigger on `TestCase` ([ADR 0037](0037-test-case-trigger-source.md)) |
 | `@request`, `@message` | Only in a trigger on a source that provides them ([ADR 0025](0025-trigger-sources.md)) |
-| `@id`, `@entity` | Nowhere: they cannot be read in Cant code. `@entity` can be written as a member name in a test case's `subject`, to name the subject's entity ([ADR 0037](0037-test-case-trigger-source.md)) |
+| `@id` | Anywhere, but only as a member of an entity, as in `user.@id` |
+| `@entity` | Nowhere: it cannot be read in Cant code. It can be written as a member name in a test case's `subject`, to name the subject's entity ([ADR 0037](0037-test-case-trigger-source.md)) |
 
 Using a built-in value anywhere else is a compile-time error.
 
 ## Deferred
 
-- **`@request.body`.** How a trigger declares the model of the request's body, how the JSON body is matched to that model, and what happens when it does not match, such as when a required field is missing or has the wrong type, will be decided with the HTTP request trigger source.
-- **Where `@result` is used.** A test case's `assertions` can use `@result` ([ADR 0037](0037-test-case-trigger-source.md)). Which other trigger settings can use it, such as one that forms a source's reply, is left for later.
 - **Custom built-ins.** A future ADR may let programs or modules define built-in values of their own.
 
 ## Consequences
@@ -80,6 +83,6 @@ Using a built-in value anywhere else is a compile-time error.
 - Every built-in value is listed in one place, with its type and where it can be used, so the compiler can reject any other `@` name, and any built-in used in the wrong place.
 - The list is closed, so a program cannot add built-ins of its own, and new ones, such as the current time, need an ADR.
 - `@subject` can be used anywhere, but source built-ins only in triggers, so actions get request and message data only through their parameters.
-- `@id` cannot be read, so a program never handles entity identifiers directly, and cannot build an entity from one. An entity still converts to text as its identifier, so a program can show one, but not use it.
+- A program can read an entity's `@id`, such as to put it in a link or a reply, but cannot build an entity from one. It is the same text that the entity converts to ([ADR 0011](0011-converting-values-to-text.md)). The cost is that an `@id` is only a `TEXT`, so the compiler can't stop a program from comparing a `User`'s with an `Organization`'s, or from keeping one in a field where a relation would be better.
 - `@result` always has an error return type, so whatever reads it handles a successful result and an error in the same way, even for actions that cannot raise errors.
-- The model of `@request.body` is still to be decided, so request bodies cannot be used until the HTTP request source is defined.
+- The types in `@request.body` come from the action's parameters, so a trigger never declares a model for it ([ADR 0053](0053-http-requests.md)).

@@ -161,7 +161,7 @@ Prefix              = (IsEmptyKeyword | IgnoreKeyword | RevealKeyword | "!" | "-
                     | Fallback ;
 Fallback            = Postfix, {OrElseKeyword, ["-"], Postfix} ;
 Postfix             = Primary, {Suffix} ;
-Suffix              = ".", (Identifier | ?keyword?)
+Suffix              = ".", (Identifier | ?keyword? | "@id")
                     | "(", [ArgumentList], ")"
                     | "[", Expression, "]" ;
 Primary             = Literal | Identifier | QualifiedIdentifier | BuiltIn

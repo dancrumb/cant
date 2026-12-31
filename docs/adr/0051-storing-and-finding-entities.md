@@ -12,7 +12,7 @@ Earlier ADRs constrain the design:
 - Assigning to an entity's field changes only the value the program holds. The change is stored when the program saves the entity with a keyword ([ADR 0022](0022-entities.md)).
 - An entity's hidden fields aren't part of its type ([ADR 0022](0022-entities.md)), but some of them, such as a password hash, still need a value when the entity is created.
 - `delete` also removes a collection's members ([ADR 0021](0021-collections.md)) and clears optional fields ([ADR 0027](0027-object-shapes.md)).
-- A program can't read an `@id` ([ADR 0024](0024-built-in-values.md)), so it can't find an entity by one.
+- A program can read an entity's `@id` ([ADR 0024](0024-built-in-values.md)), but a condition tests an entity's fields, so it can't find an entity by one.
 - A data store reports a duplicate or a missing entity as a result, and throws for anything else, which panics ([ADR 0050](0050-data-stores.md)).
 - Cant has no transactions ([ADR 0023](0023-error-handling.md)).
 
