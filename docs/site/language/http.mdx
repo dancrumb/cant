@@ -1,0 +1,150 @@
+---
+title: "HTTP requests"
+description: "Answer requests from browsers, apps and other programs."
+---
+
+A trigger on `HttpRequest` runs an action when a request arrives, and sends back what the action returns:
+
+```cant greet.cant
+action Greet(name: TEXT, greeting?: TEXT := "Hello"): TEXT
+    body
+        return "${greeting}, ${name}!"
+
+trigger Greet on HttpRequest
+    endpoint GET /greetings/{name}
+    arguments
+        name := @request.path.name
+        greeting := @request.query.greeting
+```
+
+Run it, and it answers requests until you press Ctrl+C:
+
+```sh
+cant run greet.cant
+```
+
+```text Output
+Listening on http://127.0.0.1:3000
+```
+
+Then, in another terminal:
+
+```sh
+curl "http://127.0.0.1:3000/greetings/Ada?greeting=Welcome"
+```
+
+```text Output
+"Welcome, Ada!"
+```
+
+The reply is JSON, which is why the text has quotes. To use another port, see [`cant run`](/reference/cli#cant-run).
+
+<Warning>
+Cant can't check who sent a request yet, so anyone who can reach your program can use all of its endpoints. By default, only your own computer can.
+</Warning>
+
+## Choose an endpoint
+
+`endpoint` is a method, which is `GET`, `POST`, `PUT`, `PATCH` or `DELETE`, and a path. A name in braces, such as `{name}`, stands for one part of the path.
+
+If two paths match, Cant picks the more specific one, so `/greetings/latest` wins over `/greetings/{name}`. A request that matches nothing gets a 404.
+
+## Use what was sent
+
+| Write | To get |
+| --- | --- |
+| `@request.path.name` | The part of the path that `{name}` stands for, as `TEXT` |
+| `@request.query.greeting` | A value after the `?`, as `TEXT?`, since it might not be there |
+| `@request.body.title` | A field of the JSON body |
+
+You don't declare what the body looks like. Cant works it out from your action's parameters:
+
+```cant orders.cant
+import Collections
+
+model Line
+    product: TEXT
+    count: NUMBER
+
+action CountLines(lines: [Line], note?: TEXT): NUMBER
+    body
+        return Collections::length(lines)
+
+trigger CountLines on HttpRequest
+    endpoint POST /orders
+    arguments
+        lines := @request.body.lines
+        note := @request.body.note
+```
+
+Here, `lines` must be an array of objects that fit `Line`, and `note` can be left out. If a body doesn't fit, your action doesn't run, and the reply is a 400 that lists every problem:
+
+```sh
+curl http://127.0.0.1:3000/orders --json '{ "lines": [{ "product": 5, "count": 1 }] }'
+```
+
+```json Output
+{"error":"BadRequest","problems":["its field lines[0].product must be a string"]}
+```
+
+To take the whole body as one model, write `order := @request.body`.
+
+## Work on a stored entity
+
+If a parameter is a [stored entity](/language/stored-entities), give it part of the path. Cant finds the entity with that `@id` before your action runs, and replies with 404 if there isn't one:
+
+```cant
+action GetTask(task: Task): Task
+    body
+        return task
+
+trigger GetTask on HttpRequest
+    endpoint GET /tasks/{id}
+    arguments
+        task := @request.path.id
+```
+
+This works with every method, so `DELETE /tasks/{id}` can pass the task to an action that deletes it.
+
+## Shape the reply
+
+Without any other settings, the reply is what the action returns, with status 200:
+
+- An entity is sent with its `"@id"` and the fields it exposes. Fields that lead to other entities are left out.
+- An action that returns `VOID` gives a 204, with no body.
+- An optional value that's `NOTHING` gives a 404.
+
+To send something else, add any of these:
+
+```cant
+action CreateTask(title: TEXT): Task raises Errors::Duplicate
+    body
+        return create Task(title := title)
+
+trigger CreateTask on HttpRequest
+    endpoint POST /tasks
+    statusCode 201
+    body {
+        id := @result.@id,
+        title := @result.title,
+    }
+    responseHeaders {
+        "Location" := "/tasks/${@result.@id}",
+    }
+    arguments
+        title := @request.body.title
+    errors
+        Errors::Duplicate := 409
+```
+
+`@result` is what the action returned. A `body` lists exactly what's sent, so a field you add to an entity later isn't sent by accident.
+
+## Reply with an error
+
+`errors` gives a status to each error that clients should know about. The reply has the error's name, and its data if it has any:
+
+```json
+{ "error": "Duplicate" }
+```
+
+Any other error, or a panic, is a 500 that says only `InternalError`. The details are printed in your terminal, and the program goes on answering other requests.

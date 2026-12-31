@@ -1,3 +1,4 @@
+import { validateHeaderValue } from 'node:http';
 import { Readable, Writable } from 'node:stream';
 import { CantDuration, CantError, type Condition, type Query } from '@dancrumb/cant-native';
 import {
@@ -7,6 +8,7 @@ import {
   type CompiledAction,
   type CompiledCondition,
   type CompiledExpression,
+  type CompiledHttp,
   type CompiledModel,
   type CompiledProgram,
   type CompiledStatement,
@@ -18,6 +20,8 @@ import {
 } from '@dancrumb/cant-shared';
 import { closeDataStores, entityOf, openDataStores, type OpenStore } from './dataStores.ts';
 import { Entities, fieldValue } from './entities.ts';
+import { RequestProblem, serve, type Received, type Reply, type ServeOptions } from './http.ts';
+import { isJsonObject, JsonReader } from './json.ts';
 import { Random } from './random.ts';
 import {
   baseOf,
@@ -42,9 +46,9 @@ export { Panic } from './runtime.ts';
 
 /**
  * The interpreter (docs/adr/0039-compiled-programs.md): it runs a compiled program by walking its
- * code. For now it runs a program's `Start` triggers (docs/adr/0025-trigger-sources.md) and its
- * test cases (docs/adr/0052-running-tests.md), and
- * covers enough of the language for them to call actions, with arguments, defaults, locals,
+ * code. For now it runs a program's `Start` triggers (docs/adr/0025-trigger-sources.md), its
+ * `HttpRequest` triggers (docs/adr/0053-http-requests.md) and its test cases
+ * (docs/adr/0052-running-tests.md), and covers enough of the language for them to call actions, with arguments, defaults, locals,
  * strings with interpolations, top-level constants, collections, objects and their fields, `if`,
  * `for`, `while`, `break`, `continue`, `instanceOf`, secrets, stored entities and their fields, the operators
  * and the standard library. Anything else panics, saying the interpreter can't run it yet.
@@ -69,6 +73,10 @@ export interface RunOptions {
    * `seed` makes them (docs/adr/0047-math.md). Without one, they are different each run.
    */
   seed?: number;
+  /** Where to listen for requests, if the program has an `HttpRequest` trigger, and when to stop. */
+  serve?: ServeOptions;
+  /** Told about each request that ended with a panic, or an error its trigger doesn't list. It is written to `stderr` unless this is given. */
+  onFailedRequest?: (panic: Panic) => void;
 }
 
 /**
@@ -80,7 +88,8 @@ type Exit = { kind: 'return'; value: RuntimeValue } | { kind: 'break' } | { kind
 
 /**
  * Run a compiled program: start its `Start` triggers, one after another, in the order they are
- * written, and wait for their actions to finish. A program with a trigger source the interpreter
+ * written, and wait for their actions to finish. Then, if it has any `HttpRequest` triggers, and
+ * the exit code is 0, answer requests until it is told to stop (docs/adr/0053-http-requests.md#running-a-server). A program with a trigger source the interpreter
  * can't run yet, a secret that can't be read, or a data store
  * that can't be initialized, doesn't start. A `TestCase` only runs when a program's tests are run.
  *
@@ -92,24 +101,37 @@ type Exit = { kind: 'return'; value: RuntimeValue } | { kind: 'break' } | { kind
 export async function run(program: CompiledProgram, options: RunOptions): Promise<number> {
   checkFormat(program);
   const triggers = program.triggers.filter((trigger) => trigger.source !== 'TestCase');
-  const unsupported = triggers.find((trigger) => trigger.source !== 'Start');
+  const unsupported = triggers.find((trigger) => trigger.source !== 'Start' && trigger.source !== 'HttpRequest');
   if (unsupported !== undefined) {
-    throw new Panic(`The interpreter can't run ${unsupported.source} triggers yet, only Start triggers.`, unsupported.position);
+    throw new Panic(`The interpreter can't run ${unsupported.source} triggers yet, only Start and HttpRequest triggers.`, unsupported.position);
   }
-  const interpreter = new Interpreter(
-    program,
-    options.streams ?? { stdin: process.stdin, stdout: process.stdout, stderr: process.stderr },
-    new Random(options.seed),
-  );
+  const streams = options.streams ?? { stdin: process.stdin, stdout: process.stdout, stderr: process.stderr };
+  const interpreter = new Interpreter(program, streams, new Random(options.seed));
   await interpreter.readSecrets(options.root);
   const stores = await interpreter.openDataStores(options.root);
   let exitCode = 0;
   try {
-    for (const trigger of triggers) {
+    for (const trigger of triggers.filter(({ source }) => source === 'Start')) {
       const code = exitCodeOf(await interpreter.trigger(trigger), trigger);
       if (exitCode === 0) {
         exitCode = code;
       }
+    }
+    const endpoints = triggers.flatMap((trigger) => (trigger.http === undefined ? [] : [{ trigger, http: trigger.http }]));
+    if (exitCode === 0 && endpoints.length > 0) {
+      const report = options.onFailedRequest ?? ((panic: Panic): void => void streams.stderr.write(`panic: ${panic.message}\n`));
+      await serve(endpoints, options.serve ?? {}, async ({ trigger, http }, received) => {
+        try {
+          return await interpreter.forRequest().respond(trigger, http, received);
+        } catch (caught) {
+          if (caught instanceof RequestProblem) {
+            throw caught;
+          }
+          // One request that fails doesn't stop the others.
+          report(caught instanceof Panic ? caught : new Panic(caught instanceof Error ? caught.message : String(caught), trigger.position));
+          throw new RequestProblem(500, 'InternalError');
+        }
+      });
     }
   } catch (caught) {
     // What stopped the program is what to report, even if a store can't be closed either.
@@ -187,6 +209,15 @@ function usesError(code: unknown): boolean {
   return (type === 'builtIn' && name === 'error') || Object.values(code).some(usesError);
 }
 
+/** Whether an expression reads the request. */
+function usesRequest(code: unknown): boolean {
+  if (typeof code !== 'object' || code === null) {
+    return false;
+  }
+  const { type, name } = code as { type?: unknown; name?: unknown };
+  return (type === 'builtIn' && name === 'request') || Object.values(code).some(usesRequest);
+}
+
 /**
  * The exit code a `Start` trigger's action gives (docs/adr/0048-exit-codes.md): the
  * NUMBER it returns, or 0 if it returns VOID, the only other type the compiler allows. A negative one counts back from 256, as
@@ -218,12 +249,24 @@ class Interpreter {
   private secrets: ReadonlyMap<string, RuntimeValue> = new Map();
   /** The operations on stored entities, once the data stores that hold them are open. */
   private entities: Entities;
+  private stores: ReadonlyMap<string, OpenStore> = new Map();
+  /** `@request`, and its body as each model that the trigger reads all of it as. */
+  private request: { value: RuntimeValue; bodies: ReadonlyMap<string, RuntimeValue> } | undefined;
 
   constructor(program: CompiledProgram, streams: Streams, random: Random) {
     this.program = program;
     this.streams = streams;
     this.random = random;
     this.entities = this.entitiesIn(new Map());
+  }
+
+  /** An interpreter for one request, with its own `@request`, `@now` and `@result`, since requests can overlap. */
+  forRequest(): Interpreter {
+    const interpreter = new Interpreter(this.program, this.streams, this.random);
+    interpreter.secrets = this.secrets;
+    interpreter.stores = this.stores;
+    interpreter.entities = interpreter.entitiesIn(this.stores);
+    return interpreter;
   }
 
   private entitiesIn(stores: ReadonlyMap<string, OpenStore>): Entities {
@@ -261,6 +304,7 @@ class Interpreter {
       });
       throw new Panic(`The program can't start, because ${problems.length === 1 ? 'a data store' : `${String(problems.length)} data stores`} can't be initialized:\n${lines.join('\n')}`);
     }
+    this.stores = stores;
     this.entities = this.entitiesIn(stores);
     return opened;
   }
@@ -341,6 +385,201 @@ class Interpreter {
     }
   }
 
+  /**
+   * Answer a request (docs/adr/0053-http-requests.md#handling-a-request).
+   *
+   * @throws {RequestProblem} when the request is refused.
+   * @throws {Panic} when it fails in a way that a client isn't told about.
+   */
+  async respond(trigger: CompiledTrigger, http: CompiledHttp, received: Received): Promise<Reply> {
+    this.now = Date.now();
+    await this.readRequest(http, received, trigger.position);
+    if (!(await this.authorized(trigger))) {
+      throw new RequestProblem(401, 'Unauthorized');
+    }
+
+    const action = this.action(trigger.action, trigger.position);
+    const entities = new Map<string, EntityValue>();
+    for (const [parameter, { entity, parameter: name }] of Object.entries(http.entities)) {
+      const found = await this.entities.withId(entity, received.path.get(name) ?? '', trigger.position);
+      if (found === undefined) {
+        throw new RequestProblem(404, 'NotFound');
+      }
+      entities.set(parameter, found);
+    }
+    const args: (RuntimeValue | undefined)[] = [];
+    for (const { name } of action.parameters) {
+      const argument = trigger.arguments[name];
+      args.push(argument === undefined ? entities.get(name) : await this.requestArgument(name, argument));
+    }
+
+    const result = await this.call(trigger.action, args, trigger.position);
+    if (result.kind === 'raised') {
+      const status = Object.hasOwn(http.errors, result.error) ? http.errors[result.error] : undefined;
+      if (status === undefined) {
+        throw new Panic(`${nameOf(trigger.action)} ended with ${this.text(result, trigger.position)}`, trigger.position);
+      }
+      const data = result.data === undefined ? undefined : await this.toJson(result.data, trigger.position);
+      return { status, headers: [], body: { error: nameOf(result.error), ...(data !== undefined && { data }) } };
+    }
+    if (result.kind === 'nothing' && action.returns.kind !== 'void') {
+      throw new RequestProblem(404, 'NotFound');
+    }
+
+    this.result = result;
+    const headers: Reply['headers'] = [];
+    for (const [name, value] of http.headers) {
+      const text = this.text(await this.alone(value, 'header'), value.position);
+      try {
+        validateHeaderValue(name, text);
+      } catch {
+        throw new Panic(`The header ${name} can't hold this text, such as a line break.`, value.position);
+      }
+      headers.push([name, text]);
+    }
+    const body =
+      http.body !== undefined
+        ? await this.replyBody(http.body)
+        : http.statusCode === 204 || action.returns.kind === 'void'
+          ? undefined
+          : await this.toJson(result, trigger.position);
+    return { status: http.statusCode, headers, ...(body !== undefined && { body }) };
+  }
+
+  /** Read a request as its trigger needs it, which gives `@request` (docs/adr/0053-http-requests.md#the-requests-body). */
+  private async readRequest(http: CompiledHttp, received: Received, position: SourcePosition): Promise<void> {
+    const texts = (values: ReadonlyMap<string, string>): [string, RuntimeValue][] => [...values].map(([name, value]) => [name, { kind: 'text', value }]);
+    const members: [string, RuntimeValue][] = [
+      ['path', { kind: 'object', members: texts(received.path) }],
+      ['query', { kind: 'map', members: texts(received.query) }],
+    ];
+    const bodies = new Map<string, RuntimeValue>();
+    if (http.request !== undefined) {
+      const problems = new Set<string>();
+      let json: unknown;
+      try {
+        json = JSON.parse(received.body ?? '');
+      } catch {
+        throw new RequestProblem(400, 'BadRequest', ["its body isn't valid JSON"]);
+      }
+      if (!isJsonObject(json)) {
+        throw new RequestProblem(400, 'BadRequest', ['its body must be a JSON object']);
+      }
+      const reader = new JsonReader(this.program, (model, given) => this.construct(model, given, position));
+      const fields: [string, RuntimeValue][] = [];
+      for (const { name, type, optional } of http.request.fields) {
+        const given: unknown = Object.hasOwn(json, name) ? json[name] : undefined;
+        if (given !== undefined && given !== null) {
+          const value = await reader.read(given, type, [name]);
+          if (value !== undefined) {
+            fields.push([name, value]);
+          }
+        } else if (!optional) {
+          reader.problems.push(`its field ${name} is missing.`);
+        }
+      }
+      for (const model of http.request.models) {
+        const value = await reader.read(json, { kind: 'named', symbol: model }, []);
+        if (value !== undefined) {
+          bodies.set(model, value);
+        }
+      }
+      // A field that is read twice has each of its problems only once.
+      for (const problem of reader.problems) {
+        problems.add(problem.replace(/\.$/, ''));
+      }
+      if (problems.size > 0) {
+        throw new RequestProblem(400, 'BadRequest', [...problems]);
+      }
+      members.push(['body', { kind: 'object', members: fields }]);
+    }
+    this.request = { value: { kind: 'object', members }, bodies };
+  }
+
+  /** An argument of an `HttpRequest` trigger. A value from the request that isn't one of its enum's is the client's mistake. */
+  private async requestArgument(name: string, argument: CompiledExpression): Promise<RuntimeValue> {
+    if (argument.type === 'toEnum' && usesRequest(argument.value)) {
+      const value = await this.alone(argument.value, 'argument');
+      try {
+        return this.toEnum(value, argument.enum, argument.position);
+      } catch (caught) {
+        if (caught instanceof FailedConversion) {
+          // A client knows the name in the path or the query, which can differ from the parameter's.
+          const sent = argument.value.type === 'member' ? argument.value.name : name;
+          throw new RequestProblem(400, 'BadRequest', [`its ${sent} isn't one of the allowed values`]);
+        }
+        throw caught;
+      }
+    }
+    return this.alone(argument, 'argument');
+  }
+
+  /** An object in a reply's `body`, as JSON, without the members that are empty. */
+  private async replyBody(expression: CompiledExpression): Promise<unknown> {
+    if (expression.type !== 'object') {
+      return this.toJson(await this.alone(expression, 'value'), expression.position);
+    }
+    const members: [string, unknown][] = [];
+    for (const [name, member] of expression.members) {
+      members.push([name, await this.replyBody(member)]);
+    }
+    return Object.fromEntries(members.filter(([, value]) => value !== undefined));
+  }
+
+  /**
+   * A value as a reply's JSON (docs/adr/0053-http-requests.md#the-reply), or `undefined` for
+   * `NOTHING`. `around` holds the values that this one is inside.
+   */
+  private async toJson(value: RuntimeValue, position: SourcePosition, around: readonly RuntimeValue[] = []): Promise<unknown> {
+    if (around.includes(value)) {
+      throw new Panic("This value holds itself, so it can't be sent as JSON.", position);
+    }
+    const inside = [...around, value];
+    const object = async (members: Iterable<[string, RuntimeValue]>): Promise<unknown> => {
+      const written: [string, unknown][] = [];
+      for (const [name, member] of members) {
+        written.push([name, await this.toJson(member, position, inside)]);
+      }
+      return Object.fromEntries(written.filter(([, member]) => member !== undefined));
+    };
+    switch (value.kind) {
+      case 'text':
+      case 'number':
+      case 'boolean':
+        return value.value;
+      case 'dateTime':
+      case 'duration':
+        return toText(value);
+      case 'enum':
+        return this.toJson(value.value, position, inside);
+      case 'object':
+      case 'map':
+        return object(value.members);
+      case 'page':
+        return object(value.fields);
+      case 'array':
+      case 'set': {
+        const elements: unknown[] = [];
+        for (const element of value.elements) {
+          // JSON has no empty slots, so one is `null`.
+          elements.push(element === undefined ? null : await this.toJson(element, position, inside));
+        }
+        return elements;
+      }
+      case 'entity': {
+        const members: [string, RuntimeValue][] = [['@id', { kind: 'text', value: value.id }]];
+        for (const name of Object.keys(entityOf(this.program, value.entity).entity.exposed)) {
+          members.push([name, await this.entities.member(value, name, position)]);
+        }
+        return object(members);
+      }
+      case 'nothing':
+        return undefined;
+      default:
+        throw new Panic(`This ${value.kind} can't be sent as JSON.`, position);
+    }
+  }
+
   /** Whether a trigger's `auth` rule lets its subject run its action (docs/adr/0010-security.md#authorization). */
   private async authorized({ auth }: CompiledTrigger): Promise<boolean> {
     return auth === undefined || this.truth(await this.alone(auth, 'rule'), auth.position);
@@ -404,7 +643,14 @@ class Interpreter {
   private async perform(symbol: string, args: (RuntimeValue | undefined)[], position: SourcePosition): Promise<RuntimeValue> {
     const action = this.action(symbol, position);
     // Parameters hold the first slots, in order, so a default can refer to the others (docs/adr/0020-action-parameters.md).
-    const frame: (RuntimeValue | undefined)[] = [...args];
+    // An empty optional is the same as a parameter left out, which has its default, or no value.
+    const frame = action.parameters.map((parameter, index): RuntimeValue | undefined => {
+      const value = args[index];
+      if (!parameter.optional || (value !== undefined && value.kind !== 'nothing')) {
+        return value;
+      }
+      return parameter.default === undefined ? NOTHING : undefined;
+    });
     for (const index of action.defaultOrder) {
       const parameter = action.parameters[index];
       if (frame[index] === undefined && parameter?.default !== undefined) {
@@ -611,8 +857,13 @@ class Interpreter {
       }
       case 'builtIn':
         return this.builtIn(expression.name, expression.position);
-      case 'requestBody':
-        throw new Panic('There is no request here.', expression.position);
+      case 'requestBody': {
+        const body = this.request?.bodies.get(expression.model);
+        if (body === undefined) {
+          throw new Panic('There is no request here.', expression.position);
+        }
+        return body;
+      }
       case 'template': {
         let written = '';
         for (const part of expression.parts) {
@@ -1157,6 +1408,11 @@ class Interpreter {
         return { kind: 'dateTime', value: this.now };
       case 'subject':
         return this.subject;
+      case 'request':
+        if (this.request === undefined) {
+          throw new Panic('There is no request here.', position);
+        }
+        return this.request.value;
       case 'result':
       case 'error':
         // Before the action has finished, it has no result.

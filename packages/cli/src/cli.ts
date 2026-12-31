@@ -2,9 +2,9 @@
 import { mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, relative, resolve } from 'node:path';
 import { checkProgram, compile, fileSystemHost, findManifest, formatDiagnostic, type Diagnostic } from '@dancrumb/cant-compiler';
-import { Panic, run, runTests, type TestResult } from '@dancrumb/cant-interpreter';
+import { Panic, run, runTests, type ServeOptions, type TestResult } from '@dancrumb/cant-interpreter';
 import { format, ParseError, type CompiledProgram, type SourceMap } from '@dancrumb/cant-shared';
-import { Command, Option } from 'commander';
+import { Command, InvalidArgumentError, Option } from 'commander';
 
 /**
  * The `cant` command. It checks, builds and formats programs with the compiler, and runs them
@@ -166,6 +166,37 @@ interface RunOptions {
   root?: string;
 }
 
+interface RunCommandOptions extends RunOptions {
+  port?: number;
+  host?: string;
+}
+
+/** A port written as text, or `undefined` if it isn't one. */
+const portOf = (text: string): number | undefined => (/^\d{1,5}$/.test(text) && Number(text) <= 65_535 ? Number(text) : undefined);
+
+const parsePort = (text: string): number => {
+  const port = portOf(text);
+  if (port === undefined) {
+    throw new InvalidArgumentError('It must be a whole number from 0 to 65535.');
+  }
+  return port;
+};
+
+/**
+ * Stop a server on `SIGINT` or `SIGTERM`, once it has answered the requests it has started, or
+ * at once on a second signal (docs/adr/0053-http-requests.md#running-a-server).
+ */
+const stopOnSignals = (stopping: AbortController): void => {
+  for (const [name, code] of [['SIGINT', 130], ['SIGTERM', 143]] as const) {
+    process.on(name, () => {
+      if (stopping.signal.aborted) {
+        process.exit(code);
+      }
+      stopping.abort();
+    });
+  }
+};
+
 /** Read a compiled program, and its source map beside it if there is one (docs/adr/0039-compiled-programs.md#on-the-command-line). */
 const readCompiled = (path: string): { program: CompiledProgram; sourceMap?: SourceMap } | undefined => {
   const text = fileSystemHost.readFile(path);
@@ -193,10 +224,11 @@ const printPanic = (panic: Panic, program: CompiledProgram, sourceMap: SourceMap
 /**
  * Run a program (docs/adr/0039-compiled-programs.md#on-the-command-line): compile an entry
  * module and run it, writing nothing, or run a compiled program, from the directory it is in or
- * `--root`. Exit with the code its `Start` triggers give (docs/adr/0048-exit-codes.md),
+ * `--root`. A program with an `HttpRequest` trigger then answers requests until it is stopped
+ * (docs/adr/0053-http-requests.md#running-a-server). Exit with the code its `Start` triggers give (docs/adr/0048-exit-codes.md),
  * or 1 if the program has problems or panics, or 2 if the file can't be read.
  */
-const runProgram = async (file: string, options: RunOptions): Promise<void> => {
+const runProgram = async (file: string, options: RunCommandOptions): Promise<void> => {
   const path = resolve(file);
   let compiled: { program: CompiledProgram; sourceMap?: SourceMap; root: string };
   if (path.endsWith('.json')) {
@@ -219,8 +251,37 @@ const runProgram = async (file: string, options: RunOptions): Promise<void> => {
 
   const { program, sourceMap } = compiled;
   const root = options.root === undefined ? compiled.root : resolve(options.root);
+
+  let port = options.port;
+  const { PORT } = process.env;
+  if (port === undefined && PORT !== undefined && PORT !== '' && program.triggers.some(({ source }) => source === 'HttpRequest')) {
+    port = portOf(PORT);
+    if (port === undefined) {
+      console.error('error: The PORT environment variable must be a whole number from 0 to 65535.');
+      process.exitCode = 1;
+      return;
+    }
+  }
+  const stopping = new AbortController();
+  const serve: ServeOptions = {
+    ...(port !== undefined && { port }),
+    ...(options.host !== undefined && { host: options.host }),
+    signal: stopping.signal,
+    onListening: (url) => {
+      stopOnSignals(stopping);
+      // Not standard output, which is the program's own.
+      console.error(`Listening on ${url}`);
+    },
+  };
   try {
-    process.exitCode = await run(program, { root, ...(sourceMap !== undefined && { sourceMap }) });
+    process.exitCode = await run(program, {
+      root,
+      ...(sourceMap !== undefined && { sourceMap }),
+      serve,
+      onFailedRequest: (panic) => {
+        printPanic(panic, program, sourceMap);
+      },
+    });
   } catch (caught) {
     if (caught instanceof Panic) {
       printPanic(caught, program, sourceMap);
@@ -393,6 +454,8 @@ program
   .description("Run a Cant program: compile an entry .cant file and run it, or run a compiled program from `cant build`")
   .argument('<file>', "the program's entry .cant file, or a compiled program's .json file")
   .option('--root <directory>', "the program's root, which native modules are loaded from (default: the compiled program's directory)")
+  .option('--port <number>', 'the port to listen on, if the program answers HTTP requests (default: the PORT environment variable, or 3000)', parsePort)
+  .option('--host <address>', 'the address to listen on, if the program answers HTTP requests (default: 127.0.0.1)')
   .action(runProgram);
 
 program

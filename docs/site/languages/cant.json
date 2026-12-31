@@ -30,7 +30,16 @@
           "captures": { "1": { "name": "keyword.other.cant" } }
         },
         { "name": "keyword.other.cant", "match": "^\\s*(entity|relation)\\s+(?=[A-Za-z_])" },
-        { "name": "keyword.other.cant", "match": "^\\s+(models|expose|hide|parameters)\\s*$" },
+        { "name": "keyword.other.cant", "match": "^\\s+(models|expose|hide|parameters|arguments|auth|errors)\\s*$" },
+        {
+          "match": "^\\s+(endpoint)\\s+(GET|POST|PUT|PATCH|DELETE)\\s+(/\\S*)",
+          "captures": {
+            "1": { "name": "keyword.other.cant" },
+            "2": { "name": "keyword.control.cant" },
+            "3": { "name": "string.unquoted.cant" }
+          }
+        },
+        { "name": "keyword.other.cant", "match": "^\\s+(statusCode(?=\\s+[^\\s:])|responseHeaders(?=\\s*\\{))" },
         { "name": "keyword.control.cant", "match": "\\b(pageOf|single|create|update)\\b(?=\\s+[A-Za-z_@])" },
         { "name": "keyword.control.cant", "match": "\\b(where|orderBy|offset|size|desc|asc)\\b(?=\\s+[A-Za-z0-9_(!])(?!\\s+(?:and|or|in)\\b)" },
         { "name": "constant.language.cant", "match": "\\b(true|false|NOTHING)\\b" },

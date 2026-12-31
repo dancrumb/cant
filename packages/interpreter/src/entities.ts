@@ -119,6 +119,12 @@ export class Entities {
     return entities[0] ?? builtInError('NotFound');
   }
 
+  /** The entity with an `@id`, or `undefined` if there isn't one. */
+  async withId(symbol: SymbolId, id: string, position: SourcePosition): Promise<EntityValue | undefined> {
+    const entity = new EntityValue(symbol, id);
+    return (await this.tryLoad(entity, position)) === undefined ? undefined : entity;
+  }
+
   private async find(symbol: SymbolId, query: Omit<Query, 'entity'>, position: SourcePosition): Promise<{ entities: EntityValue[]; total: number }> {
     const { entity } = this.type(symbol);
     const { entities, total } = await this.store(symbol).find({ entity: entity.name, ...query }, position);

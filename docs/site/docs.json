@@ -39,6 +39,7 @@
           "language/modules",
           "language/secrets",
           "language/stored-entities",
+          "language/http",
           "language/testing"
         ]
       },

@@ -78,6 +78,7 @@ The settings can be in any order, alongside `arguments` and `auth`. `endpoint` i
 - **Clashes.** Two triggers with the same method, and paths that differ only in their parameters' names, are a compile-time error.
 - **Trailing slashes** matter: `/invoices` and `/invoices/` are different paths.
 - **`HEAD`** is answered as `GET` is, without the body.
+- **A path that isn't valid,** such as one whose percent-encoding isn't UTF-8, gives 400.
 - **No match** gives 404, or 405 if the path matches a trigger with another method.
 
 If a query has the same name more than once, `@request.query` holds the first value.
@@ -122,7 +123,7 @@ A trigger that doesn't use `@request.body` ignores any body it is sent. For one 
 | Problem | Status |
 | --- | --- |
 | The body isn't JSON, or doesn't have the shape the arguments need | 400, listing every field that is wrong |
-| Its `Content-Type` isn't `application/json` | 415 |
+| Its `Content-Type` isn't `application/json`, or it is compressed | 415 |
 | It is larger than 1 MiB | 413 |
 
 ### Authentication
@@ -154,6 +155,7 @@ Values are written as they are read from JSON, with these additions:
 
 - **An entity** is an object with the fields it exposes, by their exposed names, and its `@id`, as a member called `"@id"`. No field can have that name, so the two never clash. Hidden fields are never written, and neither are navigation fields, which could lead to every other entity. An entity inside another value, such as in a model's field, is written in the same way.
 - **A page** is an object with `items`, `total`, `offset` and `size`.
+- **An empty slot** in an array is `null`.
 - **An empty optional** is left out when it is an object's member, so `dueDate := @result.dueDate` needs no check.
 
 A reply that would hold a `SECRET`, a `FILE`, a stream or the whole of `@subject` is a compile-time error, whether it comes from `body`, from what the action returns, or from the data of an error in `errors`.
@@ -185,7 +187,7 @@ Any other error, and any panic, is a 500 with only `{ "error": "InternalError" }
 
 The 404 for an entity in the path that doesn't exist comes from the interpreter, not from the action, so it doesn't need a line in `errors`.
 
-The other replies that the interpreter makes itself have the same shape, such as `{ "error": "BadRequest", "problems": ["its field title must be a string"] }`.
+The other replies that the interpreter makes itself have the same shape, such as `{ "error": "BadRequest", "problems": ["its field title must be a string"] }`. Their names are `NotFound`, `MethodNotAllowed`, `BadRequest`, `Unauthorized`, `ContentTooLarge`, `UnsupportedMediaType` and `ServiceUnavailable`. No problem repeats a value that was sent. A 405 has an `Allow` header.
 
 If a path or query value is passed to a parameter whose type is an enum, and isn't one of its values, the reply is 400.
 
@@ -200,6 +202,7 @@ cant run main.cant --port 8080 --host 0.0.0.0
 
 - **`--port`** defaults to the `PORT` environment variable, or 3000.
 - **`--host`** defaults to `127.0.0.1`, so a program can't be reached from other machines unless it is told to be.
+- **Once it is listening,** it writes `Listening on http://127.0.0.1:3000` to standard error, since standard output is the program's own. If it can't listen, it exits with 1.
 - **If a `Start` trigger fails,** or returns a number other than 0, the program exits with that code and never listens ([ADR 0048](0048-exit-codes.md)).
 - **Stopping.** On `SIGINT` or `SIGTERM`, it accepts no more requests, waits for those it has started, closes its stores, and exits with 0. A second signal stops it at once.
 - **At the same time.** Requests can overlap, as triggers' actions already can ([ADR 0036](0036-native-modules.md#concurrency)). Each has its own `@request`, `@subject`, `@now` and `@result`.

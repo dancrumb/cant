@@ -870,11 +870,15 @@ continue;
   /** An expression as it is written, before anything its type decides. */
   private plain(expression: Expression, frame: Frame): CompiledExpression {
     const position = this.position(expression.position);
+    const part = requestPart(expression);
     const requestModel = this.checked.types.requestModels.get(expression);
     if (requestModel !== undefined) {
       const body: CompiledExpression = { type: 'requestBody', model: this.symbolId(requestModel), position };
-      const name = requestPart(expression)?.name;
-      return name === undefined ? body : { type: 'member', object: body, name, position };
+      return part?.name === undefined ? body : { type: 'member', object: body, name: part.name, position };
+    }
+    // `@request.body["due date"]` reads a field whose name isn't an identifier.
+    if (part !== undefined && expression.type === 'index') {
+      return { type: 'member', object: this.expression(expression.object, frame), name: part.name ?? part.part, position };
     }
     switch (expression.type) {
       case 'number':

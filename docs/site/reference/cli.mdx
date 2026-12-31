@@ -25,6 +25,14 @@ Give it the file that has your `Start` trigger. It also takes a compiled program
 
 The exit code is the number that your `Start` action returns, or 0 if it returns `VOID`. It's 1 if the program doesn't compile, panics or ends with an error, and 2 if the file can't be read.
 
+If the program [answers HTTP requests](/language/http), it keeps running until you stop it with Ctrl+C. It then finishes the requests it has started, and exits with 0. Press Ctrl+C again to stop at once.
+
+| Option | What it does |
+| --- | --- |
+| `--port <number>` | Chooses the port to listen on. The default is the `PORT` environment variable, or 3000. With 0, the system picks a free one. |
+| `--host <address>` | Chooses the address to listen on. The default, `127.0.0.1`, means that only your computer can reach the program. |
+| `--root <directory>` | Says where a compiled program's JavaScript files are. The default is the directory it's in. |
+
 ## cant test
 
 ```sh

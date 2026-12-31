@@ -123,3 +123,28 @@ test('runs a program with secrets, from its source and once it is built', () => 
   assert.deepEqual({ status, stdout }, { status: 1, stdout: '' });
   assert.equal(stderr, "panic: The program can't start, because a secret can't be read:\n  CANT_LOGIN (secrets.cant:9:1): its field port is missing.\n");
 });
+
+test('treats an empty optional as a parameter that was left out', () => {
+  const directory = mkdtempSync(join(tmpdir(), 'cant-cli-'));
+  const entry = join(directory, 'optional.cant');
+  writeFileSync(
+    entry,
+    [
+      'import cant::IO',
+      'action Say(first?: TEXT, second?: TEXT := "default"): VOID',
+      '    body',
+      '        IO::write("${first orElse "none"} ${second};")',
+      'action Nothing(): TEXT?',
+      '    body',
+      '        return NOTHING',
+      'action Main(): VOID',
+      '    body',
+      '        Say()',
+      '        Say(first := Nothing(), second := Nothing())',
+      '        Say(first := "a", second := "b")',
+      'trigger Main on Start',
+      '',
+    ].join('\n'),
+  );
+  assert.deepEqual(cant('run', entry), { status: 0, stdout: 'none default;none default;a b;', stderr: '' });
+});
