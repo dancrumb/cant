@@ -110,37 +110,42 @@ function unreadable(model: ModelDeclaration, references: References, seen: Set<M
     return undefined;
   }
   seen.add(model);
-  /** The rest of the path to what can't be read inside a type, which is empty when it is the type itself. */
-  const within = (type: TypeRef): string | undefined => {
-    switch (type.type) {
-      case 'baseType':
-        return type.name === 'FILE' ? '' : undefined;
-      case 'enum':
-        return undefined;
-      case 'arrayType':
-      case 'setType':
-        return within(type.elementType);
-      case 'mapType':
-        return within(type.valueType);
-      case 'identifier':
-      case 'qualifiedIdentifier': {
-        const declaration = references.get(type)?.declaration;
-        if (declaration?.type === 'model') {
-          const path = unreadable(declaration, references, seen);
-          return path === undefined ? undefined : `.${path}`;
-        }
-        // An enum can be read, and a name that wasn't resolved has been reported already.
-        return declaration?.type === 'entity' ? '' : undefined;
-      }
-      default:
-        return '';
-    }
-  };
   for (const field of model.fields) {
-    const path = within(field.valueType);
+    const path = unreadablePart(field.valueType, references, seen);
     if (path !== undefined) {
       return `${field.name.value}${path}`;
     }
   }
   return undefined;
+}
+
+/**
+ * The path to what JSON can't give inside a type, such as `.photo` for a model with a `FILE`
+ * (docs/adr/0049-secrets.md#reading-json). It is empty when it is the type itself, and `undefined`
+ * if the type can be read.
+ */
+export function unreadablePart(type: TypeRef, references: References, seen = new Set<ModelDeclaration>()): string | undefined {
+  switch (type.type) {
+    case 'baseType':
+      return type.name === 'FILE' ? '' : undefined;
+    case 'enum':
+      return undefined;
+    case 'arrayType':
+    case 'setType':
+      return unreadablePart(type.elementType, references, seen);
+    case 'mapType':
+      return unreadablePart(type.valueType, references, seen);
+    case 'identifier':
+    case 'qualifiedIdentifier': {
+      const declaration = references.get(type)?.declaration;
+      if (declaration?.type === 'model') {
+        const path = unreadable(declaration, references, seen);
+        return path === undefined ? undefined : `.${path}`;
+      }
+      // An enum can be read, and a name that wasn't resolved has been reported already.
+      return declaration?.type === 'entity' ? '' : undefined;
+    }
+    default:
+      return '';
+  }
 }

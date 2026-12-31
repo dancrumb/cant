@@ -218,6 +218,16 @@ export interface CompiledHttp {
   segments: ({ text: string } | { parameter: string })[];
   /** Whether a path with segments ends with `/`. */
   trailingSlash: boolean;
+  /**
+   * What the request's body must hold, if the trigger uses it: the fields it is read for one by one,
+   * which are the members of `@request.body`, and the models that all of it is read as.
+   */
+  request?: { fields: { name: string; type: CompiledTypeRef; optional: boolean }[]; models: SymbolId[] };
+  /**
+   * The arguments that are entities, by parameter name, with the path parameter that holds each one's
+   * `@id`. They aren't in the trigger's `arguments`.
+   */
+  entities: Record<string, { entity: SymbolId; parameter: string }>;
   /** The status of a reply when the action succeeds. */
   statusCode: number;
   /** The reply's body, if it isn't what the action returned. A member that is empty is left out of it. */
@@ -279,6 +289,8 @@ export type CompiledExpression = At &
     /** Another field of the object whose default is being worked out. */
     | { type: 'field'; name: string }
     | { type: 'builtIn'; name: string }
+    /** All of the request's body, read as an object of a model (docs/adr/0053-http-requests.md). */
+    | { type: 'requestBody'; model: SymbolId }
     | { type: 'template'; parts: (string | CompiledExpression)[] }
     | { type: 'array' | 'set'; element: CompiledTypeRef; elements: CompiledExpression[] }
     | { type: 'map'; value: CompiledTypeRef; members: [string, CompiledExpression][] }

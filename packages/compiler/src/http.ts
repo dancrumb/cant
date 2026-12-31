@@ -20,6 +20,41 @@ export function numberOf(value: Value | undefined): number | undefined {
   return base?.kind === 'number' ? base.value : undefined;
 }
 
+/** What `object.name` or `object["name"]` reads, which mean the same (docs/adr/0027-object-shapes.md). */
+function access(expression: Expression): { object: Expression; name: string; position: Position } | undefined {
+  if (expression.type === 'member') {
+    return { object: expression.object, name: expression.property.value, position: expression.property.position };
+  }
+  if (expression.type === 'index' && expression.index.type === 'string' && expression.index.parts.every((part) => part.type === 'text')) {
+    return { object: expression.object, name: expression.index.parts.map((part) => part.value).join(''), position: expression.index.position };
+  }
+  return undefined;
+}
+
+/** A part of the request, such as `@request.path`, or something in one, such as `@request.path.id`. */
+export interface RequestPart {
+  part: string;
+  name?: string;
+  /** Where the last name is, and where the part's is. */
+  position: Position;
+  partPosition: Position;
+}
+
+/** The part of the request that an expression reads, if that is all it does. */
+export function requestPart(expression: Expression): RequestPart | undefined {
+  const outer = access(expression);
+  if (outer === undefined) {
+    return undefined;
+  }
+  if (outer.object.type === 'builtIn' && outer.object.name === 'request') {
+    return { part: outer.name, position: outer.position, partPosition: outer.position };
+  }
+  const inner = access(outer.object);
+  return inner?.object.type === 'builtIn' && inner.object.name === 'request'
+    ? { part: inner.name, name: outer.name, position: outer.position, partPosition: inner.position }
+    : undefined;
+}
+
 /** An object item's name, which is a string or an identifier. A built-in name has already been reported. */
 export const itemName = ({ name }: ObjectItem): string | undefined =>
   name.type === 'builtIn' ? undefined : name.type === 'string' ? name.parts.map((part) => (part.type === 'text' ? part.value : '')).join('') : name.value;

@@ -15,6 +15,7 @@ import type {
 } from '@dancrumb/cant-shared';
 import { MAIN_NAMESPACE } from './declarations.ts';
 import { error, type Diagnostic } from './diagnostic.ts';
+import { HTTP_SOURCE } from './http.ts';
 import { ambiguous, describeName, hasNamespace, symbolsNamed, type LoadedProgram, type Module, type ModuleSymbol } from './modules.ts';
 import type { References } from './resolve.ts';
 
@@ -52,7 +53,7 @@ const ALLOWED_BUILT_INS: Record<Context, ReadonlySet<string>> = {
   trigger: new Set([...ANYWHERE, 'request', 'message']),
   // The `body` and `responseHeaders` of an `HttpRequest` trigger (docs/adr/0053-http-requests.md).
   reply: new Set(['subject', 'now', 'result', 'request']),
-  assertions: new Set([...ANYWHERE, 'result', 'error', 'request', 'message']),
+  assertions: new Set([...ANYWHERE, 'result', 'error', 'message']),
 };
 
 /** Where docs/adr/0024-built-in-values.md lets each built-in be used, for error messages. */
@@ -63,7 +64,7 @@ const WHERE: Record<string, string> = {
   stdout: 'in any trigger or action, but not in a constant expression',
   stderr: 'in any trigger or action, but not in a constant expression',
   result: "only in a test case's `assertions`, and in the `body` and `responseHeaders` of an HttpRequest trigger",
-  request: 'only in a trigger on a source that provides it',
+  request: 'only in an HttpRequest trigger',
   message: 'only in a trigger on a source that provides it',
   error: "only in a test case's `assertions`",
   anonymous: 'only after `@subject is`',
@@ -121,6 +122,8 @@ class BodyResolver {
   private namespace = MAIN_NAMESPACE;
   private context: Context = 'action';
   private loops = 0;
+  /** The source of the trigger being resolved, which decides whether there is a `@request`. */
+  private source: string | undefined;
   /** Whether this is an action's body, the only place that can store and find entities (docs/adr/0051-storing-and-finding-entities.md). */
   private inBody = false;
 
@@ -209,6 +212,7 @@ this.expression(field.defaultValue, scope);
   private trigger(declaration: TriggerDeclaration): void {
     const scope = new Scope();
     const testCase = declaration.source.value === 'TestCase';
+    this.source = declaration.source.value;
 
     this.context = 'source parameters';
     for (const parameter of declaration.parameters ?? []) {
@@ -779,7 +783,7 @@ this.expression(argument.value, scope);
       this.report(error('unknown-built-in', `There is no built-in value called @${name}.`, builtIn.position));
       return;
     }
-    if (!ALLOWED_BUILT_INS[this.context].has(name)) {
+    if (!ALLOWED_BUILT_INS[this.context].has(name) || (name === 'request' && this.source !== HTTP_SOURCE)) {
       const here =
         this.context === 'constant' || this.context === 'source parameters' || this.context === 'store parameters'
           ? 'here, since this must be a constant expression'

@@ -113,7 +113,7 @@ A client learns an entity's `@id` from a reply, either as `"@id"` when the entit
 - **A field.** In `title := @request.body.title`, the body's `title` must have the type of the action's `title` parameter. If that parameter is optional, the body can leave the field out.
 - **The whole body.** In `todo := @request.body`, the body must fit the model that is the type of the `todo` parameter.
 
-The compiler works out one shape for the body from all the arguments. Two arguments that need different types for the same field are a compile-time error. `@request.body` can also be used elsewhere, such as in `auth` or in part of an expression, but only for fields whose type an argument has settled in one of these two ways.
+The compiler works out one shape for the body from all the arguments. Two arguments that need different types for the same field are a compile-time error. The body can only leave a field out if every argument that uses it can do without it. `@request.body` can also be used elsewhere, such as in `auth` or in part of an expression, but only for fields whose type an argument has settled in one of these two ways. The whole body can't be used elsewhere, and neither can `@request` on its own.
 
 JSON is read by the rules for secrets ([ADR 0049](0049-secrets.md#reading-json)), so a parameter whose type can't be in a secret's model can't take a value from the body. Members that no argument uses are ignored. Using `@request.body` in a `GET` trigger is a compile-time error.
 

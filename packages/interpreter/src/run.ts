@@ -611,6 +611,8 @@ class Interpreter {
       }
       case 'builtIn':
         return this.builtIn(expression.name, expression.position);
+      case 'requestBody':
+        throw new Panic('There is no request here.', expression.position);
       case 'template': {
         let written = '';
         for (const part of expression.parts) {

@@ -43,7 +43,7 @@ import type { Diagnostic } from './diagnostic.ts';
 import { exposedFields } from './entities.ts';
 import { ConstantValues } from './evaluate.ts';
 import { fileSystemHost, type Host } from './host.ts';
-import { itemName, numberOf } from './http.ts';
+import { itemName, numberOf, requestPart } from './http.ts';
 import { symbolOf, type Module, type ModuleSymbol } from './modules.ts';
 import { checkProgram, type CheckedProgram } from './program.ts';
 import { implementedStore, secretsNamed } from './secrets.ts';
@@ -557,9 +557,13 @@ parameters[parameter.name.value] = value;
 }
     }
     const args: Record<string, CompiledExpression> = {};
+    const entities = this.checked.types.requests.get(trigger)?.entities;
     for (const argument of trigger.arguments ?? []) {
-args[argument.name.value] = this.expression(argument.value, frame);
-}
+      // An entity named in the path is loaded before the action runs (docs/adr/0053-http-requests.md).
+      if (entities?.has(argument.name.value) !== true) {
+        args[argument.name.value] = this.expression(argument.value, frame);
+      }
+    }
     return {
       action: this.reference(trigger.action),
       source: trigger.source.value,
@@ -582,12 +586,23 @@ args[argument.name.value] = this.expression(argument.value, frame);
     const status = (value: Expression): number => numberOf(this.values.value(value)) ?? 500;
     const action = this.checked.references.get(trigger.action)?.declaration;
     const sendsNothing = action?.type === 'action' && action.returnType.type === 'voidType' && trigger.body === undefined;
+    const shape = this.checked.types.requests.get(trigger);
+    const usesBody = shape !== undefined && (shape.fields.size > 0 || shape.models.length > 0);
     return {
       method: endpoint.method,
       segments: endpoint.segments.map((segment) =>
         segment.type === 'pathText' ? { text: decodeURIComponent(segment.value) } : { parameter: segment.name.value },
       ),
       trailingSlash: endpoint.trailingSlash === true,
+      ...(usesBody && {
+        request: {
+          fields: [...shape.fields].map(([name, field]) => ({ name, type: this.fromType(field.type), optional: field.optional })),
+          models: shape.models.map((model) => this.symbolId(model.symbol)),
+        },
+      }),
+      entities: Object.fromEntries(
+        [...(shape?.entities ?? [])].map(([name, { entity, parameter }]) => [name, { entity: this.symbolId(entity.symbol), parameter }]),
+      ),
       statusCode: trigger.statusCode === undefined ? (sendsNothing ? 204 : 200) : status(trigger.statusCode),
       ...(trigger.body !== undefined && { body: this.expression(trigger.body, frame) }),
       // As in a template, each value is converted to text.
@@ -855,6 +870,12 @@ continue;
   /** An expression as it is written, before anything its type decides. */
   private plain(expression: Expression, frame: Frame): CompiledExpression {
     const position = this.position(expression.position);
+    const requestModel = this.checked.types.requestModels.get(expression);
+    if (requestModel !== undefined) {
+      const body: CompiledExpression = { type: 'requestBody', model: this.symbolId(requestModel), position };
+      const name = requestPart(expression)?.name;
+      return name === undefined ? body : { type: 'member', object: body, name, position };
+    }
     switch (expression.type) {
       case 'number':
       case 'boolean':

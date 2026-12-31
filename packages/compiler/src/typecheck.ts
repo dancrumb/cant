@@ -30,10 +30,10 @@ import { error, type Diagnostic } from "./diagnostic.ts";
 import { ConstantValues } from "./evaluate.ts";
 import { hasAffinity } from "./dataStores.ts";
 import { exposedFields, isSingle, type NavigationField } from "./entities.ts";
-import { HTTP_SOURCE, itemName, numberOf } from "./http.ts";
+import { HTTP_SOURCE, itemName, numberOf, requestPart } from "./http.ts";
 import type { LoadedProgram, Module, ModuleSymbol } from "./modules.ts";
 import type { References } from "./resolve.ts";
-import { secretsNamed } from "./secrets.ts";
+import { secretsNamed, unreadablePart } from "./secrets.ts";
 import {
   BOOLEAN,
   constantKey,
@@ -158,6 +158,18 @@ export interface Use {
   unavailable?: true;
 }
 
+/** What an `HttpRequest` trigger's arguments need from the request (docs/adr/0053-http-requests.md). */
+export interface RequestShape {
+  /** The body's fields that are arguments on their own. */
+  fields: Map<string, { type: Type; optional: boolean }>;
+  /** The models that arguments need the whole body to fit. */
+  models: Extract<Type, { kind: "model" }>[];
+  /** The arguments that are entities, by parameter name, with the path parameter that holds each one's `@id`. */
+  entities: Map<string, { entity: EntityType; parameter: string }>;
+  /** The types of the arguments that are the whole body, or an entity. */
+  arguments: Map<Expression, Type>;
+}
+
 export interface TypeRecord {
   /** Each expression's type, without using a result it may give. */
   types: Map<Expression, Type>;
@@ -170,6 +182,9 @@ export interface TypeRecord {
   unwrapped: Map<Expression, Use>;
   /** The errors that a call on its own line ends the action with, if it gives one. */
   deferred: Map<Expression, readonly ModuleSymbol[] | "all">;
+  requests: Map<TriggerDeclaration, RequestShape>;
+  /** The expressions that read the request's body as a model: all of it, or a field of that model. */
+  requestModels: Map<Expression, ModuleSymbol>;
   /** The fields of named models, as the type checker reads them. */
   modelFields: ModelFields;
 }
@@ -200,6 +215,8 @@ export function checkTypes(program: ResolvedProgram): {
       expected: shared.expected,
       unwrapped: shared.unwrapped,
       deferred: shared.deferred,
+      requests: shared.requests,
+      requestModels: shared.requestModels,
       modelFields: shared.modelFields,
     },
   };
@@ -217,6 +234,8 @@ class SharedTypes {
     Expression,
     readonly ModuleSymbol[] | "all"
   >();
+  readonly requests = new Map<TriggerDeclaration, RequestShape>();
+  readonly requestModels = new Map<Expression, ModuleSymbol>();
   /** The values of constant expressions, from the evaluator the interpreter shares. */
   readonly constantValues: ConstantValues;
   private readonly program: ResolvedProgram;
@@ -744,6 +763,16 @@ class TypeChecker {
       }
     }
 
+    if (trigger.source.value === HTTP_SOURCE) {
+      this.shared.requests.set(
+        trigger,
+        this.requestShape(
+          trigger,
+          action?.type === "action" ? action : undefined,
+        ),
+      );
+    }
+
     if (trigger.auth !== undefined) {
       this.condition(trigger.auth, facts, "An `auth` rule");
     }
@@ -790,6 +819,239 @@ class TypeChecker {
     }
     this.lenient = false;
     this.trigger = undefined;
+  }
+
+  /**
+   * Work out what an `HttpRequest` trigger's arguments need from the request, before anything that
+   * uses it is checked (docs/adr/0053-http-requests.md#the-requests-body).
+   */
+  private requestShape(
+    trigger: TriggerDeclaration,
+    action: ActionDeclaration | undefined,
+  ): RequestShape {
+    const shape: RequestShape = {
+      fields: new Map(),
+      models: [],
+      entities: new Map(),
+      arguments: new Map(),
+    };
+    // The type each of the body's fields must have, from every argument so far.
+    const settled = new Map<string, Type>();
+    /** Whether a field can have a type. One that already has another is reported. */
+    const settle = (name: string, type: Type, position: Position): boolean => {
+      const earlier = settled.get(name);
+      if (
+        earlier !== undefined &&
+        !(this.assignable(type, earlier) && this.assignable(earlier, type))
+      ) {
+        this.report(
+          error(
+            "request-field-conflict",
+            `This needs the body's ${name} to be ${describe(type)}, but an earlier argument needs it to be ${describe(earlier)}.`,
+            position,
+          ),
+        );
+        return false;
+      }
+      settled.set(name, earlier ?? type);
+      return true;
+    };
+
+    for (const { name: argument, value } of trigger.arguments ?? []) {
+      const part = requestPart(value);
+      if (part === undefined) {
+        continue;
+      }
+      const parameter = action?.parameters.find(
+        (candidate) => candidate.name.value === argument.value,
+      );
+      const type =
+        parameter === undefined
+          ? UNCHECKED
+          : typeOf(parameter.valueType, this.references);
+
+      if (part.part === "path" && part.name !== undefined) {
+        if (type.kind === "entity") {
+          shape.entities.set(argument.value, {
+            entity: type,
+            parameter: part.name,
+          });
+          shape.arguments.set(value, type);
+          if (!hasAffinity(type.declaration)) {
+            this.report(
+              error(
+                "no-affinity",
+                `${type.symbol.name} isn't stored anywhere, so it can't be found from the path. Give it an \`affinity\` with a data store.`,
+                value.position,
+              ),
+            );
+          }
+        }
+        continue;
+      }
+      if (part.part !== "body") {
+        continue;
+      }
+
+      const whole = part.name === undefined;
+      const unreadable =
+        parameter === undefined
+          ? undefined
+          : unreadablePart(parameter.valueType, this.references);
+      const problem =
+        unreadable !== undefined
+          ? unreadable === ""
+            ? `${argument.value} is ${describe(type)}, which can't be read from JSON, so the request's body can't give it.`
+            : `${argument.value} is ${describe(type)}, whose field ${unreadable.replace(/^\./, "")} has a type that can't be read from JSON, so the request's body can't give it.`
+          : whole && type.kind !== "model" && type.kind !== "unchecked"
+            ? `Only a parameter whose type is a model can be given the whole body, but ${argument.value} is ${describe(type)}. Give it one of the body's fields, as in \`@request.body.${argument.value}\`.`
+            : undefined;
+      if (problem !== undefined) {
+        this.report(error("request-body-type", problem, value.position));
+      }
+      const usable = problem === undefined ? type : UNCHECKED;
+
+      if (part.name !== undefined) {
+        const optionally = parameter?.optional === true;
+        if (settle(part.name, usable, value.position)) {
+          const earlier = shape.fields.get(part.name);
+          // The body can only leave a field out if every argument can.
+          shape.fields.set(part.name, {
+            type: earlier?.type ?? usable,
+            optional: optionally && earlier?.optional !== false,
+          });
+        } else {
+          shape.arguments.set(value, UNCHECKED);
+        }
+        continue;
+      }
+      shape.arguments.set(value, usable);
+      if (usable.kind === "model") {
+        for (const [name, field] of this.shared.modelFields(
+          usable.declaration,
+        )) {
+          settle(
+            name,
+            field.type.kind === "optional" ? field.type.inner : field.type,
+            value.position,
+          );
+        }
+        if (
+          !shape.models.some((model) => sameSymbol(model.symbol, usable.symbol))
+        ) {
+          shape.models.push(usable);
+        }
+        this.shared.requestModels.set(value, usable.symbol);
+      }
+    }
+    return shape;
+  }
+
+  /**
+   * The type of a part of `@request`, or `undefined` for an expression that isn't one
+   * (docs/adr/0024-built-in-values.md, docs/adr/0053-http-requests.md).
+   */
+  private requestType(expression: Expression): Type | undefined {
+    const found = requestPart(expression);
+    if (found === undefined) {
+      return undefined;
+    }
+    // Outside an `HttpRequest` trigger, @request has already been reported as misplaced.
+    const shape =
+      this.trigger === undefined
+        ? undefined
+        : this.shared.requests.get(this.trigger);
+    if (this.trigger === undefined || shape === undefined) {
+      return UNCHECKED;
+    }
+    const problem = (
+      code: string,
+      message: string,
+      position = found.position,
+    ): Type => {
+      this.report(error(code, message, position));
+      return UNCHECKED;
+    };
+    const { part, name } = found;
+    switch (part) {
+      case "path": {
+        const { endpoint } = this.trigger;
+        // A trigger with no endpoint has already been reported.
+        if (endpoint === undefined) {
+          return UNCHECKED;
+        }
+        const names = endpoint.segments.flatMap((segment) =>
+          segment.type === "pathParameter" ? [segment.name.value] : [],
+        );
+        if (name === undefined) {
+          return {
+            kind: "anonymous",
+            fields: new Map(names.map((parameter) => [parameter, TEXT])),
+          };
+        }
+        return names.includes(name)
+          ? (shape.arguments.get(expression) ?? TEXT)
+          : problem(
+              "unknown-field",
+              `This trigger's path has no parameter called ${name}. Write one as \`{${name}}\` in its \`endpoint\`.`,
+            );
+      }
+      case "query": {
+        const query: Type = { kind: "map", value: TEXT };
+        return name === undefined ? query : optional(TEXT);
+      }
+      case "body": {
+        if (this.trigger.endpoint?.method === "GET") {
+          return problem(
+            "request-body-get",
+            "A GET request has no body. Use the path or the query, or another method.",
+            found.partPosition,
+          );
+        }
+        const argument = shape.arguments.get(expression);
+        if (argument !== undefined) {
+          return argument;
+        }
+        if (name === undefined) {
+          return problem(
+            "request-body-type",
+            "All of `@request.body` can only be used as a whole argument, whose parameter says what it holds. Anywhere else, use one of its fields.",
+          );
+        }
+        const field = shape.fields.get(name);
+        if (field !== undefined) {
+          return field.optional ? optional(field.type) : field.type;
+        }
+        for (const model of shape.models) {
+          const read = this.shared.modelFields(model.declaration).get(name);
+          if (read !== undefined) {
+            this.shared.requestModels.set(expression, model.symbol);
+            return read.type;
+          }
+        }
+        // The whole body may have been given to something that has been reported already.
+        return [...shape.arguments.values()].some(
+          (type) => type.kind === "unchecked",
+        )
+          ? UNCHECKED
+          : problem(
+              "request-body-type",
+              `Nothing says what type the body's ${name} has. Give it to one of the action's parameters, as a whole argument.`,
+            );
+      }
+      case "files":
+        return problem(
+          "unsupported-files",
+          "`@request.files` can't be used yet.",
+          found.partPosition,
+        );
+      default:
+        return problem(
+          "unknown-field",
+          `@request has no ${part}. It has a path, a query and a body.`,
+          found.partPosition,
+        );
+    }
   }
 
   /** What an `HttpRequest` trigger sends (docs/adr/0053-http-requests.md#the-reply). */
@@ -2045,9 +2307,13 @@ class TypeChecker {
         return { type: { kind: "anonymous", fields } };
       }
       case "member":
-        return { type: this.member(expression, facts) };
+        return {
+          type: this.requestType(expression) ?? this.member(expression, facts),
+        };
       case "index":
-        return { type: this.index(expression, facts) };
+        return {
+          type: this.requestType(expression) ?? this.index(expression, facts),
+        };
       case "call":
         return { type: this.call(expression, facts) };
       case "unary":
@@ -2738,8 +3004,20 @@ class TypeChecker {
             : { kind: "error", among: actionResult.errors },
         );
       }
+      case "request":
+        // Outside an `HttpRequest` trigger, it has already been reported as misplaced.
+        if (this.trigger?.source.value === HTTP_SOURCE && !quiet) {
+          this.report(
+            error(
+              "whole-request",
+              "@request can't be used on its own. Use a part of it, such as `@request.path.id`.",
+              builtIn.position,
+            ),
+          );
+        }
+        return UNCHECKED;
       default:
-        // `@request` and `@message` are typed by their sources, which aren't defined yet.
+        // `@message` is typed by its source, which isn't defined yet.
         return UNCHECKED;
     }
   }
