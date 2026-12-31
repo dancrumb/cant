@@ -2,7 +2,7 @@ import { isDeepStrictEqual } from 'node:util';
 import type { Contents, FieldValue, Query } from '@dancrumb/cant-native';
 import type { CompiledEntity, CompiledModel, CompiledNavigationField, CompiledProgram, SourcePosition, SymbolId } from '@dancrumb/cant-shared';
 import { entityOf, readContents, type OpenStore } from './dataStores.ts';
-import { builtInError, EntityValue, nameOf, NOTHING, Panic, sameEntity, UnavailableDefault, type RuntimeValue } from './runtime.ts';
+import { builtInError, EntityValue, nameOf, NOTHING, operandOf, Panic, sameEntity, UnavailableDefault, type RuntimeValue } from './runtime.ts';
 
 /**
  * Storing, finding and relating entities (docs/adr/0051-storing-and-finding-entities.md,
@@ -18,6 +18,7 @@ import { builtInError, EntityValue, nameOf, NOTHING, Panic, sameEntity, Unavaila
 /** What entities need from the interpreter. */
 export interface EntitiesOptions {
   program: CompiledProgram;
+  /** The store of each entity, by its affinity, or, in a test case, by its own symbol if it has none. */
   stores: ReadonlyMap<SymbolId, OpenStore>;
   /** A value as native code is given it. */
   toNative: (value: RuntimeValue, position: SourcePosition) => unknown;
@@ -131,6 +132,42 @@ export class Entities {
       }),
       total,
     };
+  }
+
+  // ----- Memberships -----
+
+  /**
+   * The roles a subject has in each membership of a group, or of any group if none is given
+   * (docs/adr/0032-authentication.md#memberships), from what is stored now. There is one for each
+   * membership, which can have no roles.
+   */
+  async memberships(subject: EntityValue, group: EntityValue | undefined, position: SourcePosition): Promise<{ group: string; roles: string[] }[]> {
+    const memberships: { group: string; roles: string[] }[] = [];
+    for (const [symbol, type] of Object.entries(this.options.program.types)) {
+      if (type.kind !== 'entity' || type.membership === undefined || !this.options.stores.has(type.affinity ?? symbol)) {
+        continue;
+      }
+      const { membership } = type;
+      const groups = this.navigation(symbol, membership.group)?.entity;
+      if (this.navigation(symbol, membership.member)?.entity !== subject.entity || groups === undefined || (group !== undefined && groups !== group.entity)) {
+        continue;
+      }
+      const isMember = { op: '=' as const, field: membership.member, value: subject.id };
+      const where = group === undefined ? isMember : { op: 'and' as const, of: [isMember, { op: '=' as const, field: membership.group, value: group.id }] };
+      const { entities } = await this.find(symbol, { where }, position);
+      for (const entity of entities) {
+        const held = membership.roles === undefined ? undefined : (await this.load(entity, position)).get(membership.roles);
+        const values = held === undefined ? [] : held.kind === 'set' ? held.elements : [held];
+        memberships.push({
+          group: this.type(groups).entity.group?.kind ?? '',
+          roles: values.flatMap((value) => {
+            const role = operandOf(value);
+            return role?.kind === 'text' ? [role.value] : [];
+          }),
+        });
+      }
+    }
+    return memberships;
   }
 
   // ----- Reading -----
@@ -656,7 +693,7 @@ export class Entities {
 
   private store(symbol: SymbolId): OpenStore {
     const { entity } = this.type(symbol);
-    const store = entity.affinity === undefined ? undefined : this.options.stores.get(entity.affinity);
+    const store = this.options.stores.get(entity.affinity ?? symbol);
     if (store === undefined) {
       throw new Panic(`${entity.name} has no data store.`);
     }

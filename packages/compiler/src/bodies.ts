@@ -70,8 +70,8 @@ const WHERE: Record<string, string> = {
   id: 'nowhere: it cannot be read in Cant code',
 };
 
-/** The parameters of the `TestCase` source (docs/adr/0037-test-case-trigger-source.md, 0026). */
-const TEST_CASE_PARAMETERS = new Set(['name', 'subject', 'now', 'seed']);
+/** The parameters of the `TestCase` source (docs/adr/0037-test-case-trigger-source.md, 0026, 0047, 0052). */
+const TEST_CASE_PARAMETERS = new Set(['name', 'subject', 'now', 'seed', 'secrets']);
 
 /** A block's names, and the blocks around it. */
 class Scope {
@@ -213,7 +213,7 @@ this.expression(field.defaultValue, scope);
         this.report(
           error(
             'unknown-parameter',
-            `The TestCase source has no parameter called ${parameter.name.value}. Its parameters are name, subject, now and seed.`,
+            `The TestCase source has no parameter called ${parameter.name.value}. Its parameters are name, subject, now, seed and secrets.`,
             parameter.name.position,
           ),
         );

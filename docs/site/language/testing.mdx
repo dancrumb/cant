@@ -1,0 +1,134 @@
+---
+title: "Tests"
+description: "Check that your actions do what you expect, with cant test."
+---
+
+A test case runs one action with the arguments you choose, then checks what it did:
+
+<CodeGroup>
+
+```cant prices.cant
+export error OutOfStock
+    data
+        item: TEXT
+
+export action Total(price: NUMBER, count: NUMBER): NUMBER raises OutOfStock
+    body
+        if count > 100
+            raise OutOfStock(item := "tea")
+        return price * count
+```
+
+```cant prices.test.cant
+import "./prices.cant" into prices
+
+trigger prices::Total on TestCase
+    parameters
+        name := "multiplies the price by the count"
+    arguments
+        price := 3
+        count := 4
+    assertions
+        @result == 12, "expected 12, but got ${@result}"
+```
+
+</CodeGroup>
+
+```sh
+cant test
+```
+
+```text Output
+prices.test.cant
+  ✓ multiplies the price by the count
+
+1 passed, 0 failed
+```
+
+`cant test` runs every file whose name ends in `.test.cant`, in this directory and the ones below it. [The cant command](/reference/cli#cant-test) shows how to choose which tests to run.
+
+Test cases do nothing when you use `cant run`.
+
+## Write assertions
+
+Each line under `assertions` is a condition, a comma, and a message to show if the condition is `false`. `@result` is what the action returned. The first assertion that fails ends the test case:
+
+```text
+prices.test.cant
+  ✗ multiplies the price by the count
+      prices.test.cant:10:9: assertion failed: expected 12, but got 7
+         |
+      10 |         @result == 12, "expected 12, but got ${@result}"
+         |         ^^^^^^^^^^^^^
+```
+
+If the action wrote anything, that's shown too. What a passing test case writes isn't.
+
+A test case with no `assertions` passes if its action finishes without an error or a panic. That suits a test with several steps, where you write an action for the test itself and check things with `assert`:
+
+```cant steps.test.cant
+action AddsUp(): VOID
+    body
+        first := 1 + 2
+        assert first == 3, "the first sum is 3"
+        assert first * 2 == 6, "twice the first sum is 6"
+
+trigger AddsUp on TestCase
+    parameters
+        name := "adds up"
+```
+
+`assert` works in any action. If its condition is `false`, the program panics.
+
+## Expect an error
+
+A test case fails if its action ends with an error, unless an assertion uses `@error`. Check that there is one with `isEmpty`, then which one it is with `instanceOf`, and then you can read its data:
+
+```cant
+trigger prices::Total on TestCase
+    parameters
+        name := "refuses an order that's too big"
+    arguments
+        price := 3
+        count := 200
+    assertions
+        !isEmpty @error, "it gives an error"
+        @error instanceOf prices::OutOfStock, "it's out of stock"
+        @error.data.item == "tea", "it says which item"
+```
+
+## Use entities
+
+Each test case starts with nothing stored, and what it stores is kept in memory and thrown away. Your [data stores](/language/stored-entities) are never opened, so a test needs no database and can't change a real one.
+
+## Give it secrets
+
+Tests never read your real [secrets](/language/secrets). Give each test case the ones it uses, with values made up for the test:
+
+```cant
+const TEST_SECRETS := {
+    API_KEY := "test-key",
+    DB_LOGIN := { user := "ada", password := "not-a-real-one" },
+}
+
+trigger Connect on TestCase
+    parameters
+        name := "connects"
+        secrets := TEST_SECRETS
+```
+
+A constant is useful when several test cases need the same secrets, but you can also write the object in place. If an action reveals a secret that you didn't give, the test case fails.
+
+<Warning>
+Never put a real secret in a test. The values are in your source code.
+</Warning>
+
+## Other settings
+
+| Parameter | What it does |
+| --- | --- |
+| `now := DATE_TIME("2026-01-02T09:00:00Z")` | Sets `@now` |
+| `seed := 42` | Makes `cant::Math`'s random numbers the same every time |
+| `subject := { @entity := User, email := "ada@example.com" }` | Runs the action as a signed-in user, by giving `@subject` |
+
+`@stdin` is always empty in a test.

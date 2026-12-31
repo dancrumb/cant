@@ -1,12 +1,13 @@
 ---
 title: "The cant command"
 sidebarTitle: "Command line"
-description: "Check, run, format and build programs."
+description: "Check, run, test, format and build programs."
 ---
 
 | Command | What it does |
 | --- | --- |
 | `cant run <file>` | Checks a program, then runs it |
+| `cant test [paths...]` | Runs test cases, and reports which passed |
 | `cant check <files...>` | Reports every problem, without running anything |
 | `cant fmt <files...>` | Formats files |
 | `cant build <file>` | Compiles a program to a file you can run later |
@@ -23,6 +24,19 @@ cant run hello.cant
 Give it the file that has your `Start` trigger. It also takes a compiled program from `cant build`.
 
 The exit code is the number that your `Start` action returns, or 0 if it returns `VOID`. It's 1 if the program doesn't compile, panics or ends with an error, and 2 if the file can't be read.
+
+## cant test
+
+```sh
+cant test                           # every *.test.cant file in this directory and below
+cant test billing                   # every *.test.cant file in billing and below
+cant test prices.test.cant          # one file, whatever its name
+cant test --name "too big"          # only test cases with this in their name
+```
+
+Runs [test cases](/language/testing), one at a time. It skips `node_modules` and directories whose names start with a dot.
+
+It exits with 0 if every test case passes. It exits with 1 if one fails, a program doesn't compile, or there are no test cases to run, and with 2 if a path can't be read.
 
 ## cant check
 

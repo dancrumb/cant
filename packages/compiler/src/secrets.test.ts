@@ -199,3 +199,45 @@ test('compiles secrets to their names, types and stores, through imports', () =>
     },
   ]);
 });
+
+/** A test case's `secrets`, given on line 13, after the declarations above. */
+const testing = (...secrets: string[]): string[] => [
+  ...DECLARATIONS,
+  'const SHARED := { KEY := "k", LOGIN := { user := "ada" } }',
+  'action A(): VOID',
+  '    body',
+  '        return',
+  'trigger A on TestCase',
+  '    parameters',
+  '        name := "a"',
+  ...secrets.map((line) => `        ${line}`),
+];
+
+test('checks the secrets a test case gives, in place or in a constant', () => {
+  assert.deepEqual(problems(...testing('secrets := SHARED')), []);
+  assert.deepEqual(problems(...testing('secrets := { KEY := "k", LOGIN := SHARED.LOGIN }')), []);
+  assert.deepEqual(problems(...testing('secrets := { KYE := "k" }')), ['unknown-secret 13:22']);
+  assert.deepEqual(problems(...testing('secrets := { KEY := 1 }')), ['type-mismatch 13:29']);
+  assert.deepEqual(problems(...testing('secrets := { LOGIN := { name := "ada" } }')), ['type-mismatch 13:31']);
+  assert.deepEqual(problems(...testing('secrets := "k"')), ['type-mismatch 13:20']);
+  // In a constant, the problem is with this use of it.
+  assert.deepEqual(problems('const WRONG := { KYE := "k" }', ...testing('secrets := WRONG')), ['unknown-secret 14:20']);
+  assert.deepEqual(problems(...testing('secrets := { KEY := KEY }')).includes('not-constant 13:29'), true);
+});
+
+test('gives every secret with a name the value for it, as its type', () => {
+  const result = compile(
+    '/app/main.cant',
+    host({
+      '/app/main.cant': ['import "./other.cant" into other', ...testing('secrets := SHARED')],
+      '/app/other.cant': ['import cant::Secrets', 'secret KEY from Secrets::Environment'],
+    }),
+  );
+  assert.ok('program' in result);
+  const key = { kind: 'text', value: 'k' };
+  assert.deepEqual(result.program.triggers[0]?.secrets, {
+    'main.cant#KEY': key,
+    'other.cant#KEY': key,
+    'main.cant#LOGIN': { kind: 'object', model: 'main.cant#Login', members: [['user', { kind: 'text', value: 'ada' }]] },
+  });
+});

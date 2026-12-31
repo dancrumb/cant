@@ -38,7 +38,8 @@
           "language/models-and-enums",
           "language/modules",
           "language/secrets",
-          "language/stored-entities"
+          "language/stored-entities",
+          "language/testing"
         ]
       },
       {

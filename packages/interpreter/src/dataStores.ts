@@ -202,7 +202,7 @@ export function entityOf(program: CompiledProgram, symbol: SymbolId): { entity: 
 /** Whether a field can have no value. One with a default always has one. */
 const canBeEmpty = (field: CompiledModel['fields'][number]): boolean => field.optional && field.default === undefined;
 
-function shapeOf(program: CompiledProgram, symbol: SymbolId, entity: CompiledEntity): EntityShape {
+export function shapeOf(program: CompiledProgram, symbol: SymbolId, entity: CompiledEntity): EntityShape {
   const { model } = entityOf(program, symbol);
   return {
     name: entity.name,

@@ -31,10 +31,10 @@ test('runs a compiled program from cant build', () => {
 test('reports a panic with its source, and exits with 1', () => {
   const directory = mkdtempSync(join(tmpdir(), 'cant-cli-'));
   const entry = join(directory, 'assert.cant');
-  writeFileSync(entry, ['action Count(): VOID', '    body', '        assert 1 == 1', 'trigger Count on Start', ''].join('\n'));
+  writeFileSync(entry, ['action Count(): VOID', '    body', '        assert 1 == 2', 'trigger Count on Start', ''].join('\n'));
   const { status, stderr } = cant('run', entry);
   assert.equal(status, 1);
-  assert.equal(stderr, ["assert.cant:3:9: panic: The interpreter can't run assert statements yet.", '  |', '3 |         assert 1 == 1', '  |         ^^^^^^^^^^^^^', ''].join('\n'));
+  assert.equal(stderr, ['assert.cant:3:9: panic: assertion failed', '  |', '3 |         assert 1 == 2', '  |         ^^^^^^^^^^^^^', ''].join('\n'));
 });
 
 test('exits with the number a Start trigger returns', () => {

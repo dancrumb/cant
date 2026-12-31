@@ -43,7 +43,7 @@ import { ConstantValues } from './evaluate.ts';
 import { fileSystemHost, type Host } from './host.ts';
 import { symbolOf, type Module, type ModuleSymbol } from './modules.ts';
 import { checkProgram, type CheckedProgram } from './program.ts';
-import { implementedStore } from './secrets.ts';
+import { implementedStore, secretsNamed } from './secrets.ts';
 import { STANDARD_SOURCES, standardPath } from './stdlib.ts';
 import { typeOf, type Type } from './types.ts';
 
@@ -538,12 +538,17 @@ frame.slot(parameter.name);
     const frame = new Frame();
     const parameters: Record<string, Value> = {};
     let subject: CompiledTrigger['subject'];
+    let secrets: CompiledTrigger['secrets'];
     for (const parameter of trigger.parameters ?? []) {
       if (trigger.source.value === 'TestCase' && parameter.name.value === 'subject' && parameter.value.type === 'object') {
         subject = this.testSubject(parameter.value);
         continue;
       }
       const value = this.values.value(parameter.value);
+      if (trigger.source.value === 'TestCase' && parameter.name.value === 'secrets') {
+        secrets = this.testSecrets(value);
+        continue;
+      }
       if (value !== undefined) {
 parameters[parameter.name.value] = value;
 }
@@ -557,6 +562,7 @@ args[argument.name.value] = this.expression(argument.value, frame);
       source: trigger.source.value,
       parameters,
       ...(subject !== undefined && { subject }),
+      ...(secrets !== undefined && { secrets }),
       arguments: args,
       ...(trigger.auth !== undefined && { auth: this.expression(trigger.auth, frame) }),
       assertions: (trigger.assertions ?? []).map((assertion) => ({
@@ -565,6 +571,18 @@ args[argument.name.value] = this.expression(argument.value, frame);
       })),
       position: this.position(trigger.position),
     };
+  }
+
+  /** The values a test case gives to secrets, by name: every secret in the program with that name has it (docs/adr/0052-running-tests.md#secrets). */
+  private testSecrets(value: Value | undefined): Record<string, Value> {
+    const secrets: Record<string, Value> = {};
+    for (const [name, member] of value?.kind === 'object' ? value.members : []) {
+      for (const { module, declaration } of secretsNamed(name, this.checked)) {
+        const type = declaration.valueType === undefined ? undefined : this.checkedType(declaration.valueType);
+        secrets[this.symbolId({ kind: 'secret', name, module, declaration })] = type === undefined ? member : this.convertValue(member, type.kind === 'secret' ? type.inner : type);
+      }
+    }
+    return secrets;
   }
 
   /** A test case's subject: the entity its `@entity` names, and its fields as an object of the entity's model. */

@@ -78,8 +78,13 @@ export type RuntimeValue =
   | { kind: 'set'; elements: RuntimeValue[] }
   /** A map (docs/adr/0021-collections.md#maps): its members, by name, in their stable order. */
   | { kind: 'map'; members: [name: string, value: RuntimeValue][] }
-  /** A `SECRET`, whose value only `reveal` gives (docs/adr/0049-secrets.md). */
-  | { kind: 'secret'; value: Value }
+  /**
+   * A `SECRET`, whose value only `reveal` gives (docs/adr/0049-secrets.md). It has no value when a
+   * test case didn't give it one (docs/adr/0052-running-tests.md#secrets).
+   */
+  | { kind: 'secret'; name: string; value?: Value }
+  /** `@subject`, when there is no subject. Any other subject is an entity (docs/adr/0010-security.md). */
+  | { kind: 'anonymous' }
   /** An entity (docs/adr/0051-storing-and-finding-entities.md). */
   | EntityValue
   /** A page of entities, which `pageOf` gives (docs/adr/0051-storing-and-finding-entities.md#pageof). */

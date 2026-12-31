@@ -481,10 +481,10 @@ test('skips test cases, and runs Start triggers in order', async () => {
 });
 
 test("panics, at the statement's position, for what it can't run yet", async () => {
-  const asserts = body([], 0, [{ type: 'assert', test: always, position: at(7) }]);
-  await assert.rejects(output(program({ 'main.cant#Main': asserts }, [{}])), (caught: unknown) => {
+  const indexes = body([], 0, [{ type: 'expression', expression: { type: 'index', object: always, index: always, position: at(7) }, position: at(7) }]);
+  await assert.rejects(output(program({ 'main.cant#Main': indexes }, [{}])), (caught: unknown) => {
     assert.ok(caught instanceof Panic);
-    assert.equal(caught.message, "The interpreter can't run assert statements yet.");
+    assert.equal(caught.message, "The interpreter can't evaluate index expressions yet.");
     assert.equal(caught.position?.start.line, 7);
     return true;
   });

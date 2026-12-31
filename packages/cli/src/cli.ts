@@ -1,8 +1,8 @@
 #!/usr/bin/env node
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, relative, resolve } from 'node:path';
 import { checkProgram, compile, fileSystemHost, findManifest, formatDiagnostic, type Diagnostic } from '@dancrumb/cant-compiler';
-import { Panic, run } from '@dancrumb/cant-interpreter';
+import { Panic, run, runTests, type TestResult } from '@dancrumb/cant-interpreter';
 import { format, ParseError, type CompiledProgram, type SourceMap } from '@dancrumb/cant-shared';
 import { Command, Option } from 'commander';
 
@@ -231,7 +231,138 @@ const runProgram = async (file: string, options: RunOptions): Promise<void> => {
   }
 };
 
-const program = new Command().name('cant').description('Check, build, format and run Cant programs');
+interface TestCommandOptions extends RunOptions {
+  name?: string;
+}
+
+/** Every `*.test.cant` file under a directory, apart from those in `node_modules` and hidden directories. */
+const testFiles = (directory: string): string[] =>
+  readdirSync(directory, { withFileTypes: true }).flatMap((entry) => {
+    const path = join(directory, entry.name);
+    if (entry.isDirectory()) {
+      return entry.name === 'node_modules' || entry.name.startsWith('.') ? [] : testFiles(path);
+    }
+    return entry.name.endsWith('.test.cant') ? [path] : [];
+  });
+
+/** Colour text in the terminal, unless the report goes elsewhere or `NO_COLOR` is set. */
+const coloured = (code: number, text: string): string =>
+  process.stdout.isTTY && process.env.NO_COLOR === undefined ? `\u001B[${String(code)}m${text}\u001B[39m` : text;
+
+const indented = (text: string, by: number): string =>
+  text
+    .split('\n')
+    .map((line) => (line === '' ? line : `${' '.repeat(by)}${line}`))
+    .join('\n');
+
+/** Print a test case's result: that it passed, or why it failed, where, and what it wrote (docs/adr/0052-running-tests.md#the-report). */
+const printResult = ({ name, failure, output }: TestResult, program: CompiledProgram, sourceMap: SourceMap | undefined): void => {
+  if (failure === undefined) {
+    console.log(`  ${coloured(32, '✓')} ${name}`);
+    return;
+  }
+  console.log(`  ${coloured(31, '✗')} ${name}`);
+  const { reason, message, position } = failure;
+  const severity = reason === 'assertion' ? 'assertion failed' : reason === 'panic' ? 'panic' : 'error';
+  const source = sourceMap?.build === program.build ? sourceMap.sources[position.module] : undefined;
+  console.log(indented(formatDiagnostic(position.module, source ?? '', { severity, code: reason, message, position }), 6));
+  if (output !== '') {
+    console.log(`      output:\n${indented(output.replace(/\n$/, ''), 8)}`);
+  }
+};
+
+/**
+ * Run the test cases of each program (docs/adr/0052-running-tests.md): of each file, and of every
+ * `*.test.cant` file under each directory, or under the current one if there are no paths. Exit
+ * with 0 if there were some and they all passed, 2 if a path can't be read, or otherwise 1.
+ */
+const testPrograms = async (paths: string[], options: TestCommandOptions): Promise<void> => {
+  const files = new Set<string>();
+  const missing: string[] = [];
+  const unreadablePath = (path: string): void => {
+    console.error(`${shown(path)}: error: can't read ${path.endsWith('.cant') || path.endsWith('.json') ? 'the file' : 'it'}.`);
+    missing.push(path);
+  };
+  for (const given of paths.length === 0 ? ['.'] : paths) {
+    const path = resolve(given);
+    try {
+      for (const file of statSync(path).isDirectory() ? testFiles(path) : [path]) {
+        files.add(file);
+      }
+    } catch {
+      unreadablePath(path);
+    }
+  }
+
+  // Every program is compiled first, so that its problems aren't lost among the results.
+  const programs: { file: string; program: CompiledProgram; sourceMap?: SourceMap }[] = [];
+  const problems = new Map<string, Diagnostic>();
+  let broken = 0;
+  for (const file of [...files].sort()) {
+    if (file.endsWith('.json')) {
+      try {
+        const read = readCompiled(file);
+        if (read === undefined) {
+          unreadablePath(file);
+        } else {
+          programs.push({ file, ...read });
+        }
+      } catch (caught) {
+        console.error(`${shown(file)}: error: ${caught instanceof Error ? caught.message : String(caught)}`);
+        broken += 1;
+      }
+      continue;
+    }
+    const result = compile(file, fileSystemHost);
+    if ('program' in result) {
+      programs.push({ file, program: result.program, sourceMap: result.sourceMap });
+    } else if (unreadable(result.diagnostics, file)) {
+      unreadablePath(file);
+    } else {
+      broken += 1;
+      for (const diagnostic of result.diagnostics) {
+        // A module that several programs import is only reported once.
+        problems.set(`${diagnostic.file ?? ''}:${String(diagnostic.position.start.offset)}:${diagnostic.code}:${diagnostic.message}`, diagnostic);
+      }
+    }
+  }
+  printProblems([...problems.values()]);
+
+  let passed = 0;
+  let failed = 0;
+  for (const { file, program, sourceMap } of programs) {
+    let first = true;
+    try {
+      for await (const result of runTests(program, options.name === undefined ? {} : { name: options.name })) {
+        if (first) {
+          console.log(shown(file));
+          first = false;
+        }
+        printResult(result, program, sourceMap);
+        if (result.failure === undefined) {
+          passed += 1;
+        } else {
+          failed += 1;
+        }
+      }
+    } catch (caught) {
+      // A compiled program in a format this version can't run.
+      console.error(`${shown(file)}: error: ${caught instanceof Error ? caught.message : String(caught)}`);
+      broken += 1;
+    }
+  }
+
+  const ran = passed + failed > 0;
+  if (ran) {
+    const unrun = broken === 0 ? '' : `, ${String(broken)} ${broken === 1 ? 'file' : 'files'} not run`;
+    console.log(`\n${String(passed)} passed, ${String(failed)} failed${unrun}`);
+  } else if (missing.length === 0 && broken === 0) {
+    console.error(options.name === undefined ? 'No test cases found.' : `No test case has "${options.name}" in its name.`);
+  }
+  process.exitCode = missing.length > 0 ? 2 : ran && failed === 0 && broken === 0 ? 0 : 1;
+};
+
+const program = new Command().name('cant').description('Check, build, format, run and test Cant programs');
 
 program
   .command('check')
@@ -263,6 +394,14 @@ program
   .argument('<file>', "the program's entry .cant file, or a compiled program's .json file")
   .option('--root <directory>', "the program's root, which native modules are loaded from (default: the compiled program's directory)")
   .action(runProgram);
+
+program
+  .command('test')
+  .description('Run the test cases of Cant programs, and report which passed')
+  .argument('[paths...]', 'entry .cant files, compiled programs, or directories to find *.test.cant files in (default: the current directory)')
+  .option('--name <text>', 'run only the test cases whose name contains this')
+  .option('--root <directory>', "the program's root, which native modules are loaded from (default: the compiled program's directory)")
+  .action(testPrograms);
 
 program
   .command('version')

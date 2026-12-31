@@ -128,7 +128,7 @@ test('initializes a store with its parameters, and closes it when the program en
   await run(program({ Good: { parameters: { size: { type: 'value', value: { kind: 'number', value: 5 }, position } } } }), { root });
   assert.deepEqual(events, ['open {"size":5}', 'close']);
   events.length = 0;
-  assert.equal(await panicOf(program({ Good: {} }, [{ type: 'raise', error: 'main.cant#E', position }])), "The interpreter can't run raise statements yet.");
+  assert.equal(await panicOf(program({ Good: {} }, [{ type: 'assert', test: { type: 'value', value: { kind: 'boolean', value: false }, position }, position }])), 'assertion failed');
   assert.deepEqual(events, ['open {}', 'close']);
 });
 

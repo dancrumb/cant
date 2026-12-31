@@ -1,4 +1,4 @@
-import type { ModelDeclaration, Name, SecretsStoreDeclaration, TypeRef } from '@dancrumb/cant-shared';
+import type { ModelDeclaration, Name, SecretDeclaration, SecretsStoreDeclaration, TypeRef } from '@dancrumb/cant-shared';
 import { error, type Diagnostic } from './diagnostic.ts';
 import type { LoadedProgram, ModuleSymbol } from './modules.ts';
 import type { References } from './resolve.ts';
@@ -28,6 +28,13 @@ export function implementedStore(name: Name, references: References): Implemente
     symbol = references.get(declaration.implementation);
   }
   return undefined;
+}
+
+/** Every secret with a name that a program's modules declare, which a test case gives one value (docs/adr/0052-running-tests.md#secrets). */
+export function secretsNamed(name: string, program: Pick<LoadedProgram, 'modules'>): { module: string; declaration: SecretDeclaration }[] {
+  return [...program.modules.values()].flatMap((module) =>
+    (module.program?.children ?? []).flatMap((declaration) => (declaration.type === 'secret' && declaration.name.value === name ? [{ module: module.path, declaration }] : [])),
+  );
 }
 
 /**

@@ -1,4 +1,4 @@
-import type { Readable, Writable } from 'node:stream';
+import { Readable, Writable } from 'node:stream';
 import { CantDuration, CantError, type Condition, type Query } from '@dancrumb/cant-native';
 import {
   arithmetic,
@@ -7,6 +7,7 @@ import {
   type CompiledAction,
   type CompiledCondition,
   type CompiledExpression,
+  type CompiledModel,
   type CompiledProgram,
   type CompiledStatement,
   type CompiledTrigger,
@@ -15,7 +16,7 @@ import {
   type SourcePosition,
   type Value,
 } from '@dancrumb/cant-shared';
-import { closeDataStores, openDataStores, type OpenStore } from './dataStores.ts';
+import { closeDataStores, entityOf, openDataStores, type OpenStore } from './dataStores.ts';
 import { Entities, fieldValue } from './entities.ts';
 import { Random } from './random.ts';
 import {
@@ -35,12 +36,14 @@ import {
 } from './runtime.ts';
 import { readSecrets } from './secrets.ts';
 import { STANDARD_ACTIONS } from './stdlib/index.ts';
+import { testStores } from './testStore.ts';
 
 export { Panic } from './runtime.ts';
 
 /**
  * The interpreter (docs/adr/0039-compiled-programs.md): it runs a compiled program by walking its
- * code. For now it runs a program's `Start` triggers (docs/adr/0025-trigger-sources.md), and
+ * code. For now it runs a program's `Start` triggers (docs/adr/0025-trigger-sources.md) and its
+ * test cases (docs/adr/0052-running-tests.md), and
  * covers enough of the language for them to call actions, with arguments, defaults, locals,
  * strings with interpolations, top-level constants, collections, objects and their fields, `if`,
  * `for`, `while`, `break`, `continue`, `instanceOf`, secrets, stored entities and their fields, the operators
@@ -87,13 +90,7 @@ type Exit = { kind: 'return'; value: RuntimeValue } | { kind: 'break' } | { kind
  * @throws {Panic} when the program panics, which stops it.
  */
 export async function run(program: CompiledProgram, options: RunOptions): Promise<number> {
-  // A compiled program is read from JSON, so its format is only known when it is checked here.
-  const format: unknown = program.format;
-  if (format !== COMPILED_FORMAT) {
-    throw new Error(
-      `This compiled program is in format ${String(format)}, but this interpreter runs format ${String(COMPILED_FORMAT)}. Build it again with the same version of Cant.`,
-    );
-  }
+  checkFormat(program);
   const triggers = program.triggers.filter((trigger) => trigger.source !== 'TestCase');
   const unsupported = triggers.find((trigger) => trigger.source !== 'Start');
   if (unsupported !== undefined) {
@@ -123,6 +120,73 @@ export async function run(program: CompiledProgram, options: RunOptions): Promis
   return exitCode;
 }
 
+/** A compiled program is read from JSON, so its format is only known when it is checked here. */
+function checkFormat(program: CompiledProgram): void {
+  const format: unknown = program.format;
+  if (format !== COMPILED_FORMAT) {
+    throw new Error(
+      `This compiled program is in format ${String(format)}, but this interpreter runs format ${String(COMPILED_FORMAT)}. Build it again with the same version of Cant.`,
+    );
+  }
+}
+
+export interface TestOptions {
+  /** Run only the test cases whose name contains this. */
+  name?: string;
+}
+
+/** Why a test case failed (docs/adr/0052-running-tests.md#the-report), and where. */
+export interface TestFailure {
+  reason: 'assertion' | 'panic' | 'error' | 'auth';
+  message: string;
+  position: SourcePosition;
+}
+
+export interface TestResult {
+  name: string;
+  /** Why it failed, if it did. */
+  failure?: TestFailure;
+  /** What it wrote to `@stdout` and `@stderr`, in order. */
+  output: string;
+}
+
+/**
+ * Run a compiled program's test cases, one at a time, in the order they are written, and give each
+ * one's result as it finishes (docs/adr/0052-running-tests.md). Each has its own streams, random
+ * numbers, secrets and storage. The program's own secrets and data stores are never read or
+ * opened, and its other triggers don't run.
+ */
+export async function* runTests(program: CompiledProgram, options: TestOptions = {}): AsyncGenerator<TestResult> {
+  checkFormat(program);
+  for (const trigger of program.triggers) {
+    const name = trigger.parameters.name?.kind === 'text' ? trigger.parameters.name.value : nameOf(trigger.action);
+    if (trigger.source !== 'TestCase' || (options.name !== undefined && !name.includes(options.name))) {
+      continue;
+    }
+    const written: Buffer[] = [];
+    const capture = (): Writable =>
+      new Writable({
+        write(chunk: Buffer, _encoding, done) {
+          written.push(chunk);
+          done();
+        },
+      });
+    const seed = trigger.parameters.seed?.kind === 'number' ? trigger.parameters.seed.value : undefined;
+    const interpreter = new Interpreter(program, { stdin: Readable.from([]), stdout: capture(), stderr: capture() }, new Random(seed));
+    const failure = await interpreter.test(trigger);
+    yield { name, ...(failure !== undefined && { failure }), output: Buffer.concat(written).toString('utf8') };
+  }
+}
+
+/** Whether a test case's assertions use `@error`, so they decide whether an error is a failure (docs/adr/0037-test-case-trigger-source.md#passing-and-failing). */
+function usesError(code: unknown): boolean {
+  if (typeof code !== 'object' || code === null) {
+    return false;
+  }
+  const { type, name } = code as { type?: unknown; name?: unknown };
+  return (type === 'builtIn' && name === 'error') || Object.values(code).some(usesError);
+}
+
 /**
  * The exit code a `Start` trigger's action gives (docs/adr/0048-exit-codes.md): the
  * NUMBER it returns, or 0 if it returns VOID, the only other type the compiler allows. A negative one counts back from 256, as
@@ -144,6 +208,12 @@ class Interpreter {
   private readonly streams: Streams;
   private readonly random: Random;
   private readonly signal = new AbortController().signal;
+  /** The instant the current trigger fired, which `@now` holds for its whole run (docs/adr/0024-built-in-values.md). */
+  private now = Date.now();
+  /** `@subject`, which only a test case can set so far. */
+  private subject: EntityValue | { kind: 'anonymous' } = { kind: 'anonymous' };
+  /** `@result`, once a test case's action has finished. */
+  private result: RuntimeValue | undefined;
   /** The value of each secret, once they have been read. */
   private secrets: ReadonlyMap<string, Value> = new Map();
   /** The operations on stored entities, once the data stores that hold them are open. */
@@ -219,29 +289,95 @@ class Interpreter {
 
   /** Run a trigger's action, with its arguments, and give its result. An error the action gives stops the program. */
   async trigger(trigger: CompiledTrigger): Promise<RuntimeValue> {
-    const action = this.action(trigger.action, trigger.position);
-    const args: (RuntimeValue | undefined)[] = [];
-    for (const parameter of action.parameters) {
-      const argument = trigger.arguments[parameter.name];
-      args.push(argument === undefined ? undefined : await this.argument(argument));
+    this.now = Date.now();
+    if (!(await this.authorized(trigger))) {
+      throw new Panic(notAuthorized(trigger), trigger.auth?.position);
     }
-    const result = await this.call(trigger.action, args, trigger.position);
+    const result = await this.runAction(trigger);
     if (result.kind === 'raised') {
       throw new Panic(`${nameOf(trigger.action)} gave ${nameOf(result.error)}, which nothing handled.`, trigger.position);
     }
     return result;
   }
 
-  /** A trigger's argument, which has no action to leave an error to. */
-  private async argument(argument: CompiledExpression): Promise<RuntimeValue> {
+  /** Run a test case, in storage of its own, and give why it failed, if it did (docs/adr/0037-test-case-trigger-source.md#passing-and-failing). */
+  async test(trigger: CompiledTrigger): Promise<TestFailure | undefined> {
+    const { now } = trigger.parameters;
+    this.now = now?.kind === 'dateTime' ? now.value : Date.now();
+    this.entities = this.entitiesIn(testStores(this.program, { signal: this.signal }));
     try {
-      return await this.evaluate(argument, []);
+      const secrets = new Map<string, Value>();
+      for (const [symbol, value] of Object.entries(trigger.secrets ?? {})) {
+        secrets.set(symbol, await this.completed(value, trigger.position));
+      }
+      this.secrets = secrets;
+      if (trigger.subject !== undefined) {
+        const { entity, fields } = trigger.subject;
+        const subject = await this.entities.create(entity, [], await this.completed(fields, trigger.position), trigger.position);
+        if (subject.kind !== 'entity') {
+          throw new Panic(`This test case's subject couldn't be stored: ${this.text(subject, trigger.position)}.`, trigger.position);
+        }
+        this.subject = subject;
+      }
+      if (trigger.auth !== undefined && !(await this.authorized(trigger))) {
+        return { reason: 'auth', message: notAuthorized(trigger), position: trigger.auth.position };
+      }
+
+      const result = await this.runAction(trigger);
+      this.result = result;
+      if (result.kind === 'raised' && !usesError(trigger.assertions)) {
+        return { reason: 'error', message: `${nameOf(trigger.action)} ended with ${this.text(result, trigger.position)}`, position: trigger.position };
+      }
+      for (const { test, message } of trigger.assertions) {
+        if (!this.truth(await this.alone(test, 'assertion'), test.position)) {
+          return { reason: 'assertion', message: this.text(await this.alone(message, 'message'), message.position), position: test.position };
+        }
+      }
+      return undefined;
+    } catch (caught) {
+      // Whatever stops one test case, the others still run.
+      const position = caught instanceof Panic ? caught.position : undefined;
+      return { reason: 'panic', message: caught instanceof Error ? caught.message : String(caught), position: position ?? trigger.position };
+    }
+  }
+
+  /** Whether a trigger's `auth` rule lets its subject run its action (docs/adr/0010-security.md#authorization). */
+  private async authorized({ auth }: CompiledTrigger): Promise<boolean> {
+    return auth === undefined || this.truth(await this.alone(auth, 'rule'), auth.position);
+  }
+
+  private async runAction(trigger: CompiledTrigger): Promise<RuntimeValue> {
+    const action = this.action(trigger.action, trigger.position);
+    const args: (RuntimeValue | undefined)[] = [];
+    for (const parameter of action.parameters) {
+      const argument = trigger.arguments[parameter.name];
+      args.push(argument === undefined ? undefined : await this.alone(argument, 'argument'));
+    }
+    return this.call(trigger.action, args, trigger.position);
+  }
+
+  /** An expression in a trigger, which has no action to leave an error to. */
+  private async alone(expression: CompiledExpression, what: string): Promise<RuntimeValue> {
+    try {
+      return await this.evaluate(expression, []);
     } catch (caught) {
       if (caught instanceof Deferral && caught.result.kind === 'raised') {
-        throw new Panic(`This argument gave ${nameOf(caught.result.error)}, which nothing handled.`, argument.position);
+        throw new Panic(`This ${what} gave ${nameOf(caught.result.error)}, which nothing handled.`, expression.position);
       }
       throw caught;
     }
+  }
+
+  /** A constant the compiler converted to a model, with the defaults that only a running program can work out. */
+  private async completed(value: Value, position: SourcePosition): Promise<Value> {
+    if (value.kind !== 'object') {
+      return value;
+    }
+    const members: [string, Value][] = [];
+    for (const [name, member] of value.members) {
+      members.push([name, await this.completed(member, position)]);
+    }
+    return value.model === undefined ? { kind: 'object', members } : this.valueOf(await this.construct(value.model, members, position), position);
   }
 
   private action(symbol: string, position: SourcePosition): CompiledAction {
@@ -349,6 +485,15 @@ class Interpreter {
           kind: 'return',
           value: statement.value === undefined || statement.value.type === 'nothing' ? NOTHING : await this.evaluate(statement.value, frame),
         };
+      case 'raise':
+        // Raising an error ends the action, as returning does, with a result that holds it (docs/adr/0023-error-handling.md#raising-an-error).
+        return { kind: 'return', value: await this.raise(statement, frame) };
+      case 'assert':
+        if (!this.truth(await this.evaluate(statement.test, frame), statement.test.position)) {
+          const message = statement.message === undefined ? '' : `: ${this.text(await this.evaluate(statement.message, frame), statement.message.position)}`;
+          throw new Panic(`assertion failed${message}`, statement.position);
+        }
+        return undefined;
       case 'pass': {
         const value = await this.evaluate(statement.value, frame);
         if (value.kind === 'raised') {
@@ -412,9 +557,29 @@ class Interpreter {
           }
         }
         return undefined;
-      default:
-        throw new Panic(`The interpreter can't run ${statement.type} statements yet.`, statement.position);
     }
+  }
+
+  /** The error that a `raise` gives, with its data, whose defaults are filled in as an object's are. */
+  private async raise(statement: Extract<CompiledStatement, { type: 'raise' }>, frame: (RuntimeValue | undefined)[]): Promise<RuntimeValue> {
+    const { error, position } = statement;
+    const type = this.program.types[error];
+    if (type?.kind !== 'error') {
+      throw new Panic(`The compiled program has no error ${error}.`, position);
+    }
+    if (type.data === undefined) {
+      return { kind: 'raised', error };
+    }
+    const given = statement.data === undefined ? undefined : await this.evaluate(statement.data, frame);
+    if (given !== undefined && given.kind !== 'object') {
+      throw new Panic(`An error's data can't be a ${given.kind}.`, position);
+    }
+    const members = given?.members ?? [];
+    const data =
+      'model' in type.data
+        ? await this.construct(type.data.model, members, position)
+        : { kind: 'object' as const, members: await this.fill(type.data, members, `the data of ${nameOf(error)}`, position) };
+    return { kind: 'raised', error, data };
   }
 
   /**
@@ -435,10 +600,7 @@ class Interpreter {
       }
       case 'secret': {
         const value = this.secrets.get(expression.symbol);
-        if (value === undefined) {
-          throw new Panic(`The secret ${nameOf(expression.symbol)} hasn't been read yet.`, expression.position);
-        }
-        return { kind: 'secret', value };
+        return { kind: 'secret', name: nameOf(expression.symbol), ...(value !== undefined && { value }) };
       }
       case 'local': {
         const value = frame[expression.slot];
@@ -547,6 +709,27 @@ class Interpreter {
       }
       case 'binary':
         return this.binary(expression, frame, fields);
+      case 'is': {
+        const { target } = expression;
+        const { subject } = this;
+        const holds = 'entity' in target ? subject.kind === 'entity' && subject.entity === target.entity : (subject.kind === 'anonymous') === (target.builtIn === 'anonymous');
+        return { kind: 'boolean', value: holds };
+      }
+      case 'hasRole': {
+        const group = this.entity(await this.evaluate(expression.group, frame, fields), expression.group.position);
+        const { role } = expression;
+        return { kind: 'boolean', value: (await this.memberships(group, expression.position)).some(({ roles }) => roles.includes(role)) };
+      }
+      case 'can': {
+        const group = expression.group === undefined ? undefined : this.entity(await this.evaluate(expression.group, frame, fields), expression.group.position);
+        const { permission } = expression;
+        const granted = this.program.permissions.filter(({ permissions }) => permissions.includes(permission));
+        const memberships = await this.memberships(group, expression.position);
+        return {
+          kind: 'boolean',
+          value: memberships.some((membership) => granted.some((grant) => grant.group === membership.group && (grant.role === undefined || membership.roles.includes(grant.role)))),
+        };
+      }
       case 'member':
         return this.member(await this.evaluate(expression.object, frame, fields), expression.name, expression.position);
       case 'unary':
@@ -575,6 +758,11 @@ class Interpreter {
       default:
         throw new Panic(`The interpreter can't evaluate ${expression.type} expressions yet.`, expression.position);
     }
+  }
+
+  /** The subject's memberships of a group, or of every group. An anonymous subject has none (docs/adr/0010-security.md#predicates). */
+  private async memberships(group: EntityValue | undefined, position: SourcePosition): Promise<{ group: string; roles: string[] }[]> {
+    return this.subject.kind === 'anonymous' ? [] : this.entities.memberships(this.subject, group, position);
   }
 
   /** Named expressions' values, in order. */
@@ -791,7 +979,24 @@ class Interpreter {
    */
   private async member(value: RuntimeValue, name: string, position: SourcePosition): Promise<RuntimeValue> {
     switch (value.kind) {
+      case 'anonymous':
+        if (name === 'entityName') {
+          return { kind: 'text', value: '@anonymous' };
+        }
+        if (name === 'identityFields') {
+          return { kind: 'array', elements: [] };
+        }
+        break;
       case 'entity':
+        // `@subject`'s own fields, before it is narrowed (docs/adr/0010-security.md#the-type-of-subject).
+        if (value === this.subject && (name === 'entityName' || name === 'identityFields')) {
+          const { entity } = entityOf(this.program, value.entity);
+          if (!Object.hasOwn(entity.exposed, name)) {
+            return name === 'entityName'
+              ? { kind: 'text', value: entity.name }
+              : { kind: 'array', elements: entity.identity.map((field) => ({ kind: 'text', value: 'field' in field ? field.field : field.navigation })) };
+          }
+        }
         return this.entities.member(value, name, position);
       case 'page':
         return value.fields.get(name) ?? NOTHING;
@@ -828,6 +1033,9 @@ class Interpreter {
       case 'reveal':
         if (value.kind === 'secret') {
           // A new object each time, so changing one never changes the secret (docs/adr/0049-secrets.md).
+          if (value.value === undefined) {
+            throw new Panic(`This test case gives no value for the secret ${value.name}. Give it one in its \`secrets\` parameter.`, position);
+          }
           return structuredClone(value.value);
         }
         break;
@@ -900,9 +1108,19 @@ class Interpreter {
     if (model?.kind !== 'model') {
       throw new Panic(`The compiled program has no model ${symbol}.`, position);
     }
+    return { kind: 'object', model: symbol, members: await this.fill(model, given, `an object of ${nameOf(symbol)}`, position) };
+  }
+
+  /** The members of an object with these fields, and its defaults. */
+  private async fill(
+    { fields, defaultOrder }: Pick<CompiledModel, 'fields' | 'defaultOrder'>,
+    given: [string, Value][],
+    what: string,
+    position: SourcePosition,
+  ): Promise<[string, Value][]> {
     const known = new Map<string, Value>(given);
-    for (const index of model.defaultOrder) {
-      const field = model.fields[index];
+    for (const index of defaultOrder) {
+      const field = fields[index];
       if (field?.default !== undefined && !known.has(field.name)) {
         const value = await this.evaluate(field.default, [], known);
         if (value.kind !== 'nothing') {
@@ -911,15 +1129,15 @@ class Interpreter {
       }
     }
     const members: [string, Value][] = [];
-    for (const field of model.fields) {
+    for (const field of fields) {
       const value = known.get(field.name);
       if (value !== undefined) {
         members.push([field.name, value]);
       } else if (!field.optional) {
-        throw new Panic(`An object of ${nameOf(symbol)} has no value for its field ${field.name}.`, position);
+        throw new Panic(`${what.charAt(0).toUpperCase()}${what.slice(1)} has no value for its field ${field.name}.`, position);
       }
     }
-    return { kind: 'object', model: symbol, members };
+    return members;
   }
 
   /** A built-in value (docs/adr/0024-built-in-values.md). */
@@ -930,7 +1148,16 @@ class Interpreter {
       case 'stderr':
         return { kind: 'stream', name };
       case 'now':
-        return { kind: 'dateTime', value: Date.now() };
+        return { kind: 'dateTime', value: this.now };
+      case 'subject':
+        return this.subject;
+      case 'result':
+      case 'error':
+        // Before the action has finished, it has no result.
+        if (this.result === undefined) {
+          throw new Panic(`@${name} has no value until the action has finished.`, position);
+        }
+        return name === 'result' || this.result.kind === 'raised' ? this.result : NOTHING;
       default:
         throw new Panic(`The interpreter can't give @${name} yet.`, position);
     }
@@ -938,7 +1165,7 @@ class Interpreter {
 
   /** A value converted to text, as an interpolation does (docs/adr/0011-converting-values-to-text.md). */
   private text(value: RuntimeValue, position: SourcePosition): string {
-    if (value.kind === 'stream' || value.kind === 'nothing' || value.kind === 'secret' || value.kind === 'page') {
+    if (value.kind === 'stream' || value.kind === 'nothing' || value.kind === 'secret' || value.kind === 'page' || value.kind === 'anonymous') {
       throw new Panic(`This ${value.kind} can't be converted to text.`, position);
     }
     // An error, once it is narrowed, is its name, then its data as a model is (docs/adr/0011-converting-values-to-text.md#errors).
@@ -997,6 +1224,8 @@ class Interpreter {
         throw new Panic("A page can't be given to native code.", position);
       case 'secret':
         throw new Panic("A SECRET can't be given to native code.", position);
+      case 'anonymous':
+        throw new Panic("@subject can't be given to native code.", position);
       case 'raised':
         throw new Panic('A result that holds an error can\'t be given to native code.', position);
     }
@@ -1047,8 +1276,8 @@ class Interpreter {
   }
 
   private valueOf(value: RuntimeValue, position: SourcePosition): Value {
-    if (value.kind === 'stream' || value.kind === 'nothing' || value.kind === 'secret' || value.kind === 'raised') {
-      throw new Panic(`An object can't hold ${value.kind === 'raised' ? 'an error' : `a ${value.kind}`}.`, position);
+    if (value.kind === 'stream' || value.kind === 'nothing' || value.kind === 'secret' || value.kind === 'raised' || value.kind === 'anonymous') {
+      throw new Panic(`An object can't hold ${value.kind === 'raised' ? 'an error' : value.kind === 'anonymous' ? '@subject' : `a ${value.kind}`}.`, position);
     }
     if (value.kind === 'array' || value.kind === 'set' || value.kind === 'map' || value.kind === 'entity' || value.kind === 'page') {
       throw new Panic(`The interpreter can't hold a ${value.kind} in an object yet.`, position);
@@ -1056,6 +1285,8 @@ class Interpreter {
     return value;
   }
 }
+
+const notAuthorized = (trigger: CompiledTrigger): string => `The subject isn't allowed to run ${nameOf(trigger.action)}, because this \`auth\` rule is false.`;
 
 /** The kind of value each base type's values have. `FILE` has none yet. */
 const BASE_KINDS: Record<Extract<CompiledTypeRef, { kind: 'base' }>['name'], RuntimeValue['kind'] | undefined> = {

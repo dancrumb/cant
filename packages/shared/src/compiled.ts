@@ -25,7 +25,7 @@ export interface CompiledProgram {
 }
 
 /** The version of the compiled program's structure, which the interpreter checks. */
-export const COMPILED_FORMAT = 4;
+export const COMPILED_FORMAT = 5;
 
 /** The source of each module, kept apart from the compiled program (docs/adr/0039-compiled-programs.md). */
 export interface SourceMap {
@@ -217,6 +217,8 @@ export interface CompiledTrigger {
   parameters: Record<string, Value>;
   /** A test case's subject: an entity, and its model's fields (docs/adr/0037-test-case-trigger-source.md). */
   subject?: { entity: SymbolId; fields: Value };
+  /** The value a test case gives each secret it uses, which must never be a real one (docs/adr/0052-running-tests.md#secrets). */
+  secrets?: Record<SymbolId, Value>;
   /** Its arguments, by parameter name. Their code has no locals. */
   arguments: Record<string, CompiledExpression>;
   auth?: CompiledExpression;

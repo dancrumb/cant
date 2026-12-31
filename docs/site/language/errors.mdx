@@ -167,10 +167,6 @@ There's nothing to average
 
 ## Declare your own errors
 
-<Warning>
-You can declare errors and write `raise` and `pass`, and `cant check` accepts them. In 0.20.0, though, the interpreter can't run `raise` or `pass`, so the program panics when it reaches one. Until it can, return an [optional value](/language/optionals#return-an-optional-value) when something goes wrong.
-</Warning>
-
 Declare an error at the top level, with any data it carries. `raise` ends the action with that error:
 
 ```cant withdraw.cant
@@ -206,3 +202,13 @@ action Checkout(balance: NUMBER, price: NUMBER): NUMBER raises InsufficientFunds
             pass left
         return left
 ```
+
+## Stop when something can't be right
+
+`assert` is for something that should always be true. If it isn't, the program panics, and no caller can handle that:
+
+```cant
+assert count > 0, "count must be positive, but was ${count}"
+```
+
+The message is optional. `assert` is also useful in [tests](/language/testing).

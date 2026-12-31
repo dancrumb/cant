@@ -31,6 +31,7 @@ import { hasAffinity } from "./dataStores.ts";
 import { exposedFields, isSingle, type NavigationField } from "./entities.ts";
 import type { LoadedProgram, Module, ModuleSymbol } from "./modules.ts";
 import type { References } from "./resolve.ts";
+import { secretsNamed } from "./secrets.ts";
 import {
   BOOLEAN,
   constantKey,
@@ -412,6 +413,7 @@ class TypeChecker {
   private readonly locals: Locals;
   private readonly shared: SharedTypes;
   private readonly report: (diagnostic: Diagnostic) => void;
+  private readonly program: ResolvedProgram;
   /** What `runDefaults` found in each model and error, until `run` reports it. */
   private readonly defaultProblems = new Map<object, Diagnostic[]>();
   private collecting: Diagnostic[] | undefined;
@@ -440,6 +442,7 @@ class TypeChecker {
     report: (diagnostic: Diagnostic) => void,
   ) {
     this.module = module;
+    this.program = program;
     this.references = program.references;
     this.locals = program.locals;
     this.shared = shared;
@@ -801,8 +804,74 @@ class TypeChecker {
         case "subject":
           this.checkTestSubject(parameter.value);
           break;
+        case "secrets":
+          this.checkTestSecrets(parameter.value);
+          break;
         default:
           this.value(parameter.value, NO_FACTS);
+      }
+    }
+  }
+
+  /** The secrets a test case gives values to, by name: an object, or a constant that holds one (docs/adr/0052-running-tests.md#secrets). */
+  private checkTestSecrets(value: Expression): void {
+    const { type } = this.value(value, NO_FACTS);
+    const given: [string, Type][] | undefined =
+      type.kind === "anonymous"
+        ? [...type.fields]
+        : type.kind === "model"
+          ? [...this.shared.modelFields(type.declaration)].map(
+              ([name, field]) => [name, field.type],
+            )
+          : undefined;
+    if (given === undefined) {
+      if (type.kind !== "unchecked") {
+        this.report(
+          error(
+            "type-mismatch",
+            `A test case's secrets must be an object value, with a value for each secret, but this is ${describe(type)}.`,
+            value.position,
+          ),
+        );
+      }
+      return;
+    }
+    for (const [name, found] of given) {
+      // Written in place, a problem is with one member. In a constant, it is with this use of it.
+      const item =
+        value.type === "object"
+          ? value.items.find(
+              (candidate) =>
+                candidate.name.type !== "builtIn" &&
+                (candidate.name.type === "string"
+                  ? textOf(candidate.name)
+                  : candidate.name.value) === name,
+            )
+          : undefined;
+      const secrets = secretsNamed(name, this.program);
+      if (secrets.length === 0) {
+        this.report(
+          error(
+            "unknown-secret",
+            `This program has no secret called ${name}.`,
+            (item?.name ?? value).position,
+          ),
+        );
+      }
+      for (const { declaration } of secrets) {
+        const declared =
+          declaration.valueType === undefined
+            ? TEXT
+            : typeOf(declaration.valueType, this.references);
+        const expected = declared.kind === "secret" ? declared.inner : declared;
+        if (!this.assignable(found, expected)) {
+          this.mismatch(
+            found,
+            expected,
+            (item?.value ?? value).position,
+            `The value for the secret ${name}`,
+          );
+        }
       }
     }
   }
