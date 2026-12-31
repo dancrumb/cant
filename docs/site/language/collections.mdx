@@ -77,11 +77,7 @@ Have pears: true
 
 You can't loop over a map directly. Loop over `Collections::keys` or `Collections::values` instead. Don't rely on the order they come in.
 
-Write a map's braces right where the map is expected, as the trigger does here.
-
-<Warning>
-In 0.20.0, a program panics if you name the braces first, as in `stock := { apples := 3 }`, and then pass `stock` as a map.
-</Warning>
+If you name the braces first, as in `stock := { apples := 3 }`, and then pass `stock` as a map, the action gets a copy. Changes it makes don't reach your `stock`. To share one map, write the braces right where a map is expected, as the trigger does here.
 
 Quote a name that isn't an identifier, as in `{ "Content-Type" := "text/plain" }`.
 
