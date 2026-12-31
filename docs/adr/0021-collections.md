@@ -216,7 +216,7 @@ delete headers["Content-Type"]
 `delete` is a keyword.
 
 - Deleting an element of an array leaves a slot with no element, like the gaps in a sparse array. Later elements keep their indexes, and the array keeps its length. Reading the slot gives an empty `T?`, and `for` skips it.
-- `delete` is for collections and for the fields of models and entities, where it clears an optional field ([ADR 0027](0027-object-shapes.md), [ADR 0022](0022-entities.md)). It cannot be applied to an identifier or used to delete a stored entity, as the source EBNF's `delete invoice` did.
+- `delete` is for collections and for the fields of models and entities, where it clears an optional field ([ADR 0027](0027-object-shapes.md), [ADR 0022](0022-entities.md)). Applied to an identifier that holds an entity, as in `delete invoice`, it removes the stored entity instead ([ADR 0051](0051-storing-and-finding-entities.md)). Applying it to any other identifier is a compile-time error.
 - Deleting is idempotent. Deleting a member a map does not have, an empty slot, or an index outside an array does nothing, and is not an error.
 
 ### Sharing

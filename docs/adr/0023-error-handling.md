@@ -261,7 +261,7 @@ action ReadName(): TEXT raises IO::StreamError
 ```
 
 - **Returning a result.** `return` uses its value like any other expression, so a result can be returned without checking it when every error it may hold is listed or ignored, as can an expression that uses one, such as `return FindUser(email).name`.
-- **A call on its own line.** A call whose result is not assigned or used defers the errors that the action lists, and ignores any others (see Ignoring an error). So an action that lists an error never loses it by accident, and one that returns `VOID` can have its errors deferred. `ignore` before the call ignores them all:
+- **A call on its own line.** A call whose result is not assigned or used defers the errors that the action lists, and ignores any others (see Ignoring an error). The keywords that store entities are stricter ([ADR 0051](0051-storing-and-finding-entities.md)). So an action that lists an error never loses it by accident, and one that returns `VOID` can have its errors deferred. `ignore` before the call ignores them all:
 
 ```cant
 action Checkout(invoice: Invoice): VOID raises SaveFailed
@@ -425,6 +425,8 @@ The language has a fixed set of **built-in errors** for the runtime errors that 
 | `RequiredField` | A required field, named by an expression, is deleted ([ADR 0027](0027-object-shapes.md)) |
 | `UnknownField` | A value is assigned to a field that the model does not have, named by an expression ([ADR 0027](0027-object-shapes.md)) |
 | `CardinalityViolation` | A change to a relationship, or a delete, would break a relation's cardinality ([ADR 0035](0035-entity-relationships.md)) |
+| `NotFound` | No entity matches a `single`, or an entity being updated is no longer stored ([ADR 0051](0051-storing-and-finding-entities.md)) |
+| `Duplicate` | An entity being created or updated would have the same `identity` as another ([ADR 0051](0051-storing-and-finding-entities.md)) |
 
 Built-in errors are handled like any other error: they can be checked with `instanceOf`, deferred, passed or ignored. Each comes from a construct that already has a way to give an error:
 
@@ -434,6 +436,7 @@ Built-in errors are handled like any other error: they can be checked with `inst
   - When a `return` converts its value, the error is raised from the action, as statements raise theirs (below), so the action must list `InvalidEnumValue` in its `raises` clause. Leaving it out is a compile-time error. Unlike an assignment or a `delete`, a `return` cannot have `ignore` before it, and `ignore` before the returned value does not cover its conversion, so there is no way around listing it.
 - `CardinalityViolation` is raised from the action when a change to a relationship, or a delete, would break a cardinality, including a call to `add` or `remove` on a to-many navigation field ([ADR 0035](0035-entity-relationships.md)), as statements raise their errors (below): the action must list it in `raises`, unless the change is ignored.
 - `DefaultUnavailable` is raised from the action when an object is created and a default cannot be worked out ([ADR 0027](0027-object-shapes.md)), as `IndexBeforeStart`, `RequiredField` and `UnknownField` are raised by statements (below): the action must list it in `raises`, unless the creation is ignored.
+- `NotFound` and `Duplicate` are part of the result of `single`, `create` and `update`. So are any `CardinalityViolation` and `DefaultUnavailable` from `create`, `update` or the `delete` of an entity, instead of being raised from the action as above. When one of those three is on its own line, each of its errors must be listed in `raises`, or the line ignored ([ADR 0051](0051-storing-and-finding-entities.md)).
 
 A program can also raise a built-in error itself, if it lists it in `raises`, as with a declared error.
 

@@ -47,7 +47,7 @@ Cant code can't create a faceted value from a facet. In particular:
 - A `TEXT` holding a URL can't be used where a `FILE` is expected. A program that has a URL and needs a `FILE` calls a native action that makes one ([ADR 0036](0036-native-modules.md)).
 - A program can never hold an entity's `@id` ([ADR 0024](0024-built-in-values.md)), so it can never make an entity from one.
 
-Faceted values still come only from where earlier ADRs say: triggers and built-in keywords for `FILE`s ([ADR 0015](0015-files.md)), native code ([ADR 0036](0036-native-modules.md)), and, for entities, the keywords for creating and querying them, which are still to come ([ADR 0022](0022-entities.md)).
+Faceted values still come only from where earlier ADRs say: triggers and built-in keywords for `FILE`s ([ADR 0015](0015-files.md)), native code ([ADR 0036](0036-native-modules.md)), and, for entities, the keywords for creating and finding them ([ADR 0051](0051-storing-and-finding-entities.md)).
 
 ### When facets are derived
 
@@ -70,4 +70,4 @@ If an entity's contents can't be loaded, such as when no entity with its `@id` e
 - A failure to load an entity's contents panics, so reading an entity's fields never needs checking, and a program reads them as it reads a model's. The cost is that a program can't recover from an entity that has gone missing between being obtained and being read, and a panic stops the action without undoing anything ([ADR 0023](0023-error-handling.md)).
 - Comparing faceted values and converting them to text only use the identifier, which every faceted value always has, so they never fail.
 - Everything a program does with a `FILE`'s contents goes through native actions, such as those of `cant::IO`, so what a program can find out about a file depends on what those modules provide.
-- A program can't turn a URL into a `FILE`, or an `@id` into an entity, itself, so faceted values only enter a program through triggers, built-in keywords, native code and, later, entity queries.
+- A program can't turn a URL into a `FILE`, or an `@id` into an entity, itself, so faceted values only enter a program through triggers, built-in keywords, native code, and the keywords for creating and finding entities.

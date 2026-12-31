@@ -104,7 +104,7 @@ Each stored membership entity makes its member a member of its group, with the r
 - If several membership entities have the same member and group, the member has all of their roles. A program that wants at most one usually makes the member and group its `identity`, as `Membership` does above.
 - A program can declare several membership entities, such as one for each group kind.
 
-A membership entity is an ordinary entity in every other way. It is created, changed, saved and deleted with the keywords for entities ([ADR 0022](0022-entities.md)), and a change to its member, group or roles takes effect when it is saved. Who can change memberships is decided by the program, with the `auth` rules of the triggers whose actions change them, like any other data ([ADR 0010](0010-security.md)).
+A membership entity is an ordinary entity in every other way. It is created, changed, saved and deleted with the keywords for entities ([ADR 0051](0051-storing-and-finding-entities.md)), and a change to its member, group or roles takes effect when it is saved. Who can change memberships is decided by the program, with the `auth` rules of the triggers whose actions change them, like any other data ([ADR 0010](0010-security.md)).
 
 A membership entity can't also be a subject or a group, so an entity with a `membership` line and a `subject` or `group` line is a compile-time error, and so is one with two `membership` lines.
 
@@ -117,7 +117,7 @@ A membership entity can't also be a subject or a group, so an entity with a `mem
 - **Signing in and out.** Cant has no way to sign in, sign out or issue tokens. Those are left to the program, such as with native actions ([ADR 0036](0036-native-modules.md)), or to an external identity provider, whose tokens a source then accepts.
 - **Configuring mechanisms.** Which mechanisms a source supports, and how the interpreter is configured to use them, such as which identity provider to trust and which token claims give the entity name and identity values, are left to the interpreter.
 - **Program-defined authentication.** A way for a program to authenticate requests itself, such as with a native action that turns a request into claims ([ADR 0036](0036-native-modules.md)), may be added later.
-- **Memberships in tests.** A test case's storage holds only its subject ([ADR 0037](0037-test-case-trigger-source.md)). Giving a test case's subject memberships needs the keywords for creating entities ([ADR 0022](0022-entities.md)).
+- **Memberships in tests.** A test case's storage holds only its subject ([ADR 0037](0037-test-case-trigger-source.md)). The action it runs can create memberships ([ADR 0051](0051-storing-and-finding-entities.md)), but that is too late for the test case's own `auth` rule. Giving a subject memberships before then is left for later.
 
 ## Consequences
 

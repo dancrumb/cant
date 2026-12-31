@@ -68,11 +68,11 @@ The base type names and `NOTHING` are keywords, reserved everywhere. A program c
 
 ```ebnf
 BaseType    = TextKeyword | NumberKeyword | BooleanKeyword | DateTimeKeyword | DurationKeyword | FileKeyword ;
-TypeRef     = BaseType | UnknownKeyword | Enum | ArrayType | MapType | SetType | SecretType | Identifier | QualifiedIdentifier ;
+TypeRef     = BaseType | UnknownKeyword | Enum | ArrayType | MapType | SetType | SecretType | PageType | Identifier | QualifiedIdentifier ;
 ReturnType  = VoidKeyword | TypeRef, ["?"] ;
 ```
 
-`TypeRef` and `ReturnType` are the rules of [ADR 0007](0007-actions.md). `VOID` is not a `BaseType`, so a `TypeRef` can never be `VOID`. Only `ReturnType`, in an action's signature, allows it. Using `VOID` anywhere else is a syntax error.
+`TypeRef` and `ReturnType` are the rules of [ADR 0007](0007-actions.md). `PageType` is defined in [ADR 0051](0051-storing-and-finding-entities.md). `VOID` is not a `BaseType`, so a `TypeRef` can never be `VOID`. Only `ReturnType`, in an action's signature, allows it. Using `VOID` anywhere else is a syntax error.
 
 ## Consequences
 

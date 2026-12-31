@@ -59,3 +59,5 @@ Once the major version is released, records are immutable. If a decision changes
 | [0047](0047-math.md) | The `cant::Math` module | Accepted |
 | [0048](0048-exit-codes.md) | Exit codes | Accepted |
 | [0049](0049-secrets.md) | Secrets | Accepted |
+| [0050](0050-data-stores.md) | Data stores | Accepted |
+| [0051](0051-storing-and-finding-entities.md) | Storing and finding entities | Accepted |

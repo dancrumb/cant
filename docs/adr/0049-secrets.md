@@ -77,7 +77,7 @@ Its type, after a `:`, says how the store's text is read. It is one of:
 
 Any other type is a compile-time error. The store must be a `secretsStore`, which can also be named directly, as in `secret STRIPE_KEY from Secrets::Environment`.
 
-A secret is a value, and is used by its name, as a constant is. Its type is `SECRET(T)`, where `T` is its declared type. It isn't a constant expression ([ADR 0023](0023-error-handling.md)), so it can't be used in a constant or a trigger source's parameters. It can't be used in a model field's default either, since the defaults of a secret's own model are worked out while secrets are being read.
+A secret is a value, and is used by its name, as a constant is. Its type is `SECRET(T)`, where `T` is its declared type. It isn't a constant expression ([ADR 0023](0023-error-handling.md)), so it can't be used in a constant or a trigger source's parameters. A data store's parameters can `reveal` one ([ADR 0050](0050-data-stores.md)). It can't be used in a model field's default either, since the defaults of a secret's own model are worked out while secrets are being read.
 
 Stores and secrets are top-level declarations. Both can be exported and imported ([ADR 0006](0006-imports.md)). A secret shares its namespace's names as a constant does, so it can't have the name of anything else there ([ADR 0034](0034-top-level-constants.md)). A store's name must differ from those of other stores, constants and secrets.
 

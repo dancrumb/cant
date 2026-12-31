@@ -40,7 +40,7 @@ Its TypeScript types are declared in `@dancrumb/cant-shared` ([ADR 0002](0002-sh
 ```ts
 interface CompiledProgram {
   /** The version of this structure. */
-  format: 3;
+  format: 4;
   /** Identifies this build, so that its source map can be matched with it. */
   build: string;
   /** The entry module. */
@@ -51,6 +51,8 @@ interface CompiledProgram {
   constants: Record<SymbolId, Value>;
   /** Each secret's name, type and store, but never its value (docs/adr/0049-secrets.md). */
   secrets: Record<SymbolId, CompiledSecret>;
+  /** The data stores that entities have an affinity with (docs/adr/0050-data-stores.md). */
+  dataStores: Record<SymbolId, CompiledDataStore>;
   relations: Relation[];
   permissions: Permissions[];
   /** The triggers that take effect: the entry module's. */
@@ -89,6 +91,7 @@ type TypeRef =
   | { kind: "named"; symbol: SymbolId }          // an enum, model, entity or error
   | { kind: "enum"; values: Value[] }            // an inline enum
   | { kind: "array" | "set"; element: TypeRef }
+  | { kind: "page"; entity: SymbolId }           // a PAGE
   | { kind: "map"; value: TypeRef }
   | { kind: "optional"; inner: TypeRef }
   | { kind: "internal"; name: string; arguments: TypeRef[] }; // a standard library type, such as Collection<T>
@@ -150,12 +153,23 @@ interface EntityDeclaration {
   identity: ({ field: string } | { navigation: string })[];
   /** The navigation fields that relations add to it, by name. */
   navigation: Record<string, NavigationField>;
+  /** The data store that holds it, if it has an affinity with one. */
+  affinity?: SymbolId;
   /** Whether it is a subject. */
   subject: boolean;
   /** For a group entity, its kind and the roles a member can have in it. */
   group?: { kind: string; roles: string[] };
   /** For a membership entity, its navigation fields to its member and group, and its model's field that holds the roles. */
   membership?: { member: string; group: string; roles?: string };
+}
+
+interface CompiledDataStore {
+  name: string;
+  /** The module that holds its implementation, relative to the program's root, and the export that is it. */
+  implementation: { module: string; export: string };
+  /** Its parameters, with those of the store it is declared from. A revealed secret is named, never held as its value. */
+  parameters: Record<string, Expression>;
+  position: SourcePosition;
 }
 
 interface NavigationField {
@@ -195,7 +209,7 @@ interface Permissions {
 - **Hidden fields** aren't in `exposed`, but they are still fields of the entity's model, so they are still part of the entity's stored contents ([ADR 0022](0022-entities.md)).
 - **`identity`** names model fields by their names in the model, not the names they are exposed under, so it can name a hidden field ([ADR 0022](0022-entities.md)). A navigation field in an identity always reaches exactly one entity ([ADR 0035](0035-entity-relationships.md)).
 - **Groups and roles.** A role belongs to a group kind ([ADR 0010](0010-security.md)), so a group entity's roles are listed with its kind. A membership's `roles` field holds an enum, or a set of one, whose values name those roles ([ADR 0032](0032-authentication.md)).
-- **What every entity has.** `@id` and `@entity` aren't declared, since every entity has them ([ADR 0022](0022-entities.md)). The interpreter gives each entity value its `@entity`, the entity's symbol ID, and gives it an `@id` when it is stored.
+- **What every entity has.** `@id` and `@entity` aren't declared, since every entity has them ([ADR 0022](0022-entities.md)). The interpreter gives each entity value its `@entity`, the entity's symbol ID, and its data store gives it an `@id` when it is stored ([ADR 0050](0050-data-stores.md)).
 - **Every module's.** `relations` and `permissions` hold those of every module the program uses: an imported module's `permissions` declarations take effect in the programs that import it ([ADR 0006](0006-imports.md)), and a relation's navigation fields are part of its entities' types wherever they are used.
 
 #### Constants
@@ -255,6 +269,7 @@ An action's body, defaults, trigger arguments, `auth` rules and assertions are h
 
 - **Names are resolved.** A name refers to a declaration by its symbol ID, or to a local by its **slot**: a number for each parameter and local of the action, unique within it, so that shadowing is already resolved ([ADR 0018](0018-immutable-identifiers.md)). The action's `locals` is how many slots it has.
 - **Calls are resolved.** A call names the action's symbol, and gives one entry for each of its parameters, in order: the argument's expression, or a marker that the argument was left out, so the interpreter uses the default, or leaves the parameter empty ([ADR 0020](0020-action-parameters.md)).
+- **Entity operations.** `pageOf`, `single`, `create`, `update` and `delete` on an entity ([ADR 0051](0051-storing-and-finding-entities.md)) each have a node that names the entity's symbol. Fields in them are named as they are in the model, with any renaming by `expose` already resolved. A condition has the structure of a data store's ([ADR 0050](0050-data-stores.md#finding-entities)), with expressions for its values.
 - **What the types decide is explicit.** The compiler adds nodes for what happens at runtime because of a type, rather than leaving the interpreter to work it out:
   - `construct`, which makes an object value into an object of a model, filling in defaults ([ADR 0027](0027-object-shapes.md));
   - `copyToMap`, which makes a new map from the fields of an object of a named model, where one is given for a `{UNKNOWN}` ([ADR 0027](0027-object-shapes.md));
@@ -276,7 +291,7 @@ Alongside a compiled program, the compiler produces a **source map**, which hold
 
 ```ts
 interface SourceMap {
-  format: 3;
+  format: 4;
   /** The build of the compiled program this source map belongs to. */
   build: string;
   /** Each module's source, by its module ID. */

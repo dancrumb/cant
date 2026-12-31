@@ -146,7 +146,7 @@ So if the right-hand side is an action call, the action is not called unless its
 This grammar puts the operators above into expressions. Each rule is one level of the precedence table, from the loosest at the top to the tightest at the bottom.
 
 ```ebnf
-Expression          = OrExpression ;
+Expression          = DataExpression | OrExpression ;
 OrExpression        = AndExpression, {"or", AndExpression} ;
 AndExpression       = Comparison, {"and", Comparison} ;
 Comparison          = AuthPredicate
@@ -189,6 +189,7 @@ BinaryLiteral       = "0", ("b" | "B"), BinaryDigit, {["_"], BinaryDigit} ;
 - JavaScript's `BigInt` literals, such as `10n`, are not supported, since Cant has a single `NUMBER` type ([ADR 0012](0012-base-types.md)). `NaN` and `Infinity` are not literals in JavaScript either, and Cant has no names for them.
 
 - `instanceOf` takes a type on its right ([ADR 0033](0033-unknown-type.md)): a `TypeRef`, optionally marked `?`, or `ERROR`, written with `ErrorTypeKeyword` to tell it apart from the `error` keyword that declares an error ([ADR 0023](0023-error-handling.md)). A declared error's name is an `Identifier` or `QualifiedIdentifier`, so it is a `TypeRef` here, although an error type cannot be used as a `TypeRef` anywhere else.
+- `DataExpression` finds, creates, updates or deletes a stored entity. It binds more loosely than any operator, and is defined in [ADR 0051](0051-storing-and-finding-entities.md).
 - `Comparison` has at most one operator, which makes comparisons non-associative. `AuthPredicate` is the `can` and `is` predicate defined above, at the same level.
 - `Power`'s operands are `Prefix` expressions, so a prefix operator applies to the operand, not the whole power: `-2 ** 2` is `(-2) ** 2`, and `2 ** -1` is allowed. Its right operand is itself a `Power`, which makes `**` right-associative.
 - `orElse`'s right operand can be negated, so `count orElse -1` and `offset orElse -step` are allowed, even though unary `-` otherwise binds more loosely than `orElse`. No other prefix operator is allowed there.

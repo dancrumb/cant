@@ -21,7 +21,7 @@ Values can still change without reassigning an identifier:
 
 - Collections are passed by reference, so a change made through one name is seen through every name that holds the collection ([ADR 0021](0021-collections.md)).
 - A model's fields are mutable, and objects are passed by reference too ([ADR 0027](0027-object-shapes.md)).
-- An entity's exposed fields can be changed by assignment, like a model's, but saving the change needs an explicit keyword ([ADR 0022](0022-entities.md)).
+- An entity's exposed fields can be changed by assignment, like a model's, but storing the change needs `update` ([ADR 0022](0022-entities.md), [ADR 0051](0051-storing-and-finding-entities.md)).
 
 ## Deferred
 

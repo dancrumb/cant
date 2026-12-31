@@ -46,13 +46,15 @@ A navigation field's type follows from the cardinality at the far end:
 
 A to-many navigation field is a set ([ADR 0021](0021-collections.md)), not an array, because the entities it reaches are distinct and have no order of their own. Two entities are the same element when they have the same type and `@id` ([ADR 0017](0017-faceted-types.md)), so an entity appears in the field at most once. As with any set, its order is undefined but stable.
 
+A relation between entities that are stored can't have a to-many field at both ends for now, since a data store has nowhere to hold the link ([ADR 0050](0050-data-stores.md)). A program declares an entity for the link instead, with a relation to each side, as `Membership` is [below](#identity).
+
 ### Setting a relationship
 
-Creating or updating an entity can give a navigation field a value, as in `owner := someUser`. When the field's entity is a subject entity ([ADR 0010](0010-security.md)), the value can be `@subject`, as in `owner := @subject`, once `@subject` has been narrowed to that entity with `@subject is User` ([ADR 0010](0010-security.md)). The keywords for creating and updating entities are not specified yet ([ADR 0022](0022-entities.md)).
+Creating or updating an entity can give a navigation field a value, as in `owner := someUser`. When the field's entity is a subject entity ([ADR 0010](0010-security.md)), the value can be `@subject`, as in `owner := @subject`, once `@subject` has been narrowed to that entity with `@subject is User` ([ADR 0010](0010-security.md)). The keywords for creating and updating entities, `create` and `update`, are defined in [ADR 0051](0051-storing-and-finding-entities.md).
 
 ### Changing a relationship
 
-A relationship can be changed from either end. A to-many navigation field, such as `user.tasks`, can have entities added to it and removed from it with `add` and `remove` from `cant::Collections`, as any set can ([ADR 0021](0021-collections.md)), and a single-entity navigation field, such as `task.owner`, can be given a new value. Either way, both ends change together: adding a task to `user.tasks` sets the task's `owner` to that user, and setting `task.owner` adds the task to its new owner's `tasks` and removes it from its old owner's.
+A relationship can be changed from either end. A to-many navigation field, such as `user.tasks`, can have entities added to it and removed from it with `add` and `remove` from `cant::Collections`, as any set can ([ADR 0021](0021-collections.md)), and a single-entity navigation field, such as `task.owner`, can be given a new value. Either way, both ends change together: adding a task to `user.tasks` sets the task's `owner` to that user, and setting `task.owner` adds the task to its new owner's `tasks` and removes it from its old owner's. The change is stored when the entity at either end is updated ([ADR 0051](0051-storing-and-finding-entities.md)).
 
 ### Enforcing cardinality
 
@@ -60,7 +62,7 @@ Every change to a relationship must keep both cardinalities. The compiler report
 
 Deleting an entity removes it from every relationship it is part of. If that would break a cardinality at the other end, such as deleting a `User` who still owns `Task`s that must each have an owner, the delete raises `CardinalityViolation` and is not made.
 
-Like the errors from assignment and `delete` ([ADR 0023](0023-error-handling.md)), `CardinalityViolation` is raised from the action, so an action whose changes can raise it must list it in its `raises` clause, unless the change is ignored.
+Like the errors from assignment and `delete` ([ADR 0023](0023-error-handling.md)), `CardinalityViolation` is raised from the action, so an action whose changes can raise it must list it in its `raises` clause, unless the change is ignored. The exceptions are `create`, `update` and the `delete` of an entity, which have a result that holds it, so a program can also check for it ([ADR 0051](0051-storing-and-finding-entities.md)).
 
 This includes a call to `add` or `remove` whose set is a to-many navigation field ([ADR 0021](0021-collections.md)). Such a call is treated as a statement that changes the relationship, as an assignment to a navigation field is, not as a call with a result: `CardinalityViolation` is raised from the calling action, not returned in the call's result. Writing `ignore` before it, as in `ignore Collections::remove(set := user.tasks, value := task)`, ignores the error as it does before an assignment ([ADR 0023](0023-error-handling.md)): if the change would break a cardinality, it isn't made, and the action carries on.
 
@@ -136,7 +138,7 @@ Earlier ADRs also apply:
 - Navigation fields are typed from the cardinality, so a program reading `task.owner` gets a `User` and one reading `user.tasks` gets a `SET(Task)`, without declaring either.
 - To-many navigation fields are sets, so they never hold an entity twice and never have the empty slots of a sparse array, but a program cannot rely on the order of the related entities, or reach one by index.
 - Both ends change together, so a relationship is never seen from one end but not the other.
-- Cardinality is checked at compile time where the compiler can tell, and always at runtime, so a stored relationship never breaks it. The cost is that many changes to relationships, and many deletes, can raise `CardinalityViolation`, which actions must list or ignore.
+- Cardinality is checked at compile time where the compiler can tell, and always at runtime. Since Cant has no transactions, two changes at the same moment can still break one ([ADR 0050](0050-data-stores.md)). The cost is that many changes to relationships, and many deletes, can raise `CardinalityViolation`, which actions must list or ignore.
 - Far ends are loaded when read, so obtaining an entity stays cheap, but each navigation field read can fail, and panics when it does.
 - Models used as values can hold entities, so a request, a message or an action's parameters can refer to stored records directly. Models that make up entities can't, so relationships are still the only way to link stored entities, and every link has both ends and both cardinalities.
 - `relation` becomes a keyword reserved everywhere, and the parser needs to support relations.
