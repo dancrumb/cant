@@ -26,13 +26,13 @@ GenericType       = Name, "<", TypeRef, {",", TypeRef}, ">" ;
 ```
 
 ```cant
-export action values<T>(map: {T}): [T]
+export action values<T>(map: readonly {T}): [T]
     native "./Collections.js"
 
-export action concat<C: Collection>(src: C, tgt: C): C
+export action concat<C: Collection>(src: readonly C, tgt: readonly C): C
     native "./Collections.js"
 
-export action length<T>(coll: Collection<T>): NUMBER
+export action length<T>(coll: readonly Collection<T>): NUMBER
     native "./Collections.js"
 ```
 
@@ -40,6 +40,7 @@ export action length<T>(coll: Collection<T>): NUMBER
 - **Scope.** A type parameter can be used anywhere in its action's signature: its parameters' types and its return type. Two type parameters of one action can't have the same name.
 - **Bounds.** A type given for a type parameter must fit its bound. `<C: Collection>` means `C` stands for an array, a map or a set.
 - **Generic types.** The only generic type is `Collection<T>`: an array, a map or a set of `T` ([ADR 0021](0021-collections.md)). A `[T]`, a `{T}` and a `SET(T)` can each be given where a `Collection<T>` is expected. Written without a type argument, as a bound, `Collection` is any collection of anything.
+- **`readonly`.** When a `readonly` collection is given for a type parameter, its elements are `readonly` too ([ADR 0054](0054-read-only-values.md)).
 - **Not in expressions.** `<` and `>` are still comparisons in an expression. A type parameter list only follows an action's name in its declaration, and a generic type is only written where a type is.
 
 ### Calls
@@ -56,17 +57,18 @@ A call to a generic action is written like any other ([ADR 0020](0020-action-par
 
 | Action | Signature |
 | --- | --- |
-| `length` | `length<T>(coll: Collection<T>): NUMBER` |
-| `size` | `size<T>(coll: Collection<T>): NUMBER` |
-| `concat` | `concat<C: Collection>(src: C, tgt: C): C` |
-| `join` | `join<T>(coll: Collection<T>, delim: TEXT): TEXT` |
-| `keys` | `keys<T>(map: {T}): [TEXT]` |
-| `values` | `values<T>(map: {T}): [T]` |
+| `length` | `length<T>(coll: readonly Collection<T>): NUMBER` |
+| `size` | `size<T>(coll: readonly Collection<T>): NUMBER` |
+| `concat` | `concat<C: Collection>(src: readonly C, tgt: readonly C): C` |
+| `join` | `join<T>(coll: readonly Collection<T>, delim: TEXT): TEXT` |
+| `keys` | `keys<T>(map: readonly {T}): [TEXT]` |
+| `values` | `values<T>(map: readonly {T}): [T]` |
+| `copy` | `copy<T>(value: readonly T): T` |
 | `add` | `add<T>(set: SET(T), value: T): VOID` |
 | `remove` | `remove<T>(set: SET(T), value: T): VOID` |
-| `intersect` | `intersect<T>(first: SET(T), second: SET(T)): SET(T)` |
-| `difference` | `difference<T>(base: SET(T), exclude: SET(T)): SET(T)` |
-| `isSubset` | `isSubset<T>(subset: SET(T), superset: SET(T)): BOOLEAN` |
+| `intersect` | `intersect<T>(first: readonly SET(T), second: readonly SET(T)): SET(T)` |
+| `difference` | `difference<T>(base: readonly SET(T), exclude: readonly SET(T)): SET(T)` |
+| `isSubset` | `isSubset<T>(subset: readonly SET(T), superset: readonly SET(T)): BOOLEAN` |
 
 `add` and `remove` on a to-many navigation field are still statements that change a relationship and can raise `CardinalityViolation` from the calling action ([ADR 0035](0035-entity-relationships.md)).
 

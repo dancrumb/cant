@@ -68,7 +68,7 @@ The base type names and `NOTHING` are keywords, reserved everywhere. A program c
 
 ```ebnf
 BaseType    = TextKeyword | NumberKeyword | BooleanKeyword | DateTimeKeyword | DurationKeyword | FileKeyword ;
-TypeRef     = BaseType | UnknownKeyword | Enum | ArrayType | MapType | SetType | SecretType | PageType | Identifier | QualifiedIdentifier ;
+TypeRef     = BaseType | UnknownKeyword | Enum | ArrayType | MapType | SetType | SecretType | PageType | ReadOnlyType | Identifier | QualifiedIdentifier ;
 ReturnType  = VoidKeyword | TypeRef, ["?"] ;
 ```
 

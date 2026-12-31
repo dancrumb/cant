@@ -31,7 +31,7 @@ The grammar below uses ISO/IEC 14977 EBNF, following the conventions of [ADR 000
 An array holds any number of values of one type, in order.
 
 ```ebnf
-TypeRef     = BaseType | UnknownKeyword | Enum | ArrayType | MapType | SetType | Identifier | QualifiedIdentifier ;
+TypeRef     = BaseType | UnknownKeyword | Enum | ArrayType | MapType | SetType | ReadOnlyType | Identifier | QualifiedIdentifier ;
 ArrayType   = "[", TypeRef, "]" ;
 ArrayValue  = "[", [Expression, {",", Expression}, [","]], "]" ;
 Index       = Expression, "[", Expression, "]" ;
@@ -201,7 +201,7 @@ headers["Content-Type"] := "text/plain"
 - Arrays are sparse. Assigning to an index past the end of an array extends it, leaving a gap of slots that hold no element. They do not hold an empty optional, or anything else. On a three-element array, `a[5] := 1` makes an array that runs to index 5, with no elements at indexes 3 and 4. Reading a slot with no element, with `a[i]`, gives an empty `T?`, just as reading past the end does.
 - Assigning to a negative index past the start of an array, such as `a[-5] := 1` on a three-element array, is a runtime error. An array only grows at its end. It raises the built-in error `IndexBeforeStart`, which the action must declare or ignore ([ADR 0023](0023-error-handling.md)).
 
-This does not conflict with [ADR 0018](0018-immutable-identifiers.md). An identifier that holds a collection is still a constant: it always refers to the same collection, and cannot be given a different one. Only what is inside the collection changes.
+This does not conflict with [ADR 0018](0018-immutable-identifiers.md). An identifier that holds a collection is still a constant: it always refers to the same collection, and cannot be given a different one. Only what is inside the collection changes. A collection whose type is `readonly`, as every constant's is, can't be changed ([ADR 0054](0054-read-only-values.md)).
 
 ### Removing members
 
@@ -233,7 +233,7 @@ Reset(scores := totals)
 // totals[0] is now 0
 ```
 
-So an action can change a collection its caller holds, even though it cannot give its parameter a different collection ([ADR 0018](0018-immutable-identifiers.md)).
+So an action can change a collection its caller holds, even though it cannot give its parameter a different collection ([ADR 0018](0018-immutable-identifiers.md)). An action that doesn't should make its parameter `readonly`, so that it can also be given a constant ([ADR 0054](0054-read-only-values.md)).
 
 ### Equality
 
@@ -271,6 +271,8 @@ For now, the module has these actions. Their declarations, with their generic si
 - **`keys(map)`** returns a map's member names, as a `[TEXT]`.
 - **`values(map)`** returns a map's member values, as a `[T]` for a `{T}`.
 - `keys` and `values` only take maps. Passing an array to either is a compile-time error. They list the map's members in its stable order (see [Converting collections to text](#converting-collections-to-text)).
+
+- **`copy(value)`** returns a copy of a collection or an object, which can be changed even if `value` can't ([ADR 0054](0054-read-only-values.md)). Everything inside it is copied too, except entities and files.
 
 For sets ([Sets](#sets)), which have no indexes, so cannot be changed with `:=` or `delete`:
 
@@ -322,7 +324,7 @@ for name in Collections::keys(headers)
 
 - Programs can hold any number of values in arrays, maps and sets, so actions can take and return lists, lookup tables and sets, and an action that needs any number of values takes an array instead of a variable number of arguments ([ADR 0020](0020-action-parameters.md)).
 - Reading an element or member always gives an optional, so a missing index or name is caught by the compiler's checks on optionals rather than causing a runtime error. The cost is a check, or an `orElse`, on every read, even when the program knows the value is there.
-- Collections can be changed in place and are passed by reference, so an action can change a collection its caller holds, and every name holding it sees the change. That is convenient, but a change can affect code far from where it is made.
+- Collections can be changed in place and are passed by reference, so an action can change a collection its caller holds, and every name holding it sees the change. That is convenient, but a change can affect code far from where it is made. A `readonly` parameter rules that out ([ADR 0054](0054-read-only-values.md)).
 - Collections are equal only when they are the same collection, so comparing two arrays with the same contents gives `false`, and a set can hold two arrays with the same contents.
 - Sparse arrays keep indexes stable when elements are deleted, but a program has to choose between `length`, which counts empty slots, and `size`, which, like `for`, `in` and text conversion, skips them.
 - Maps and sets have an undefined but stable order, so a program cannot rely on the order of `keys`, `values`, loops over sets, or their text, and two runs can produce text in different orders.

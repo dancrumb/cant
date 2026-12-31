@@ -94,6 +94,7 @@ type TypeRef =
   | { kind: "page"; entity: SymbolId }           // a PAGE
   | { kind: "map"; value: TypeRef }
   | { kind: "optional"; inner: TypeRef }
+  | { kind: "readonly"; inner: TypeRef }
   | { kind: "internal"; name: string; arguments: TypeRef[] }; // a standard library type, such as Collection<T>
 ```
 
@@ -230,7 +231,7 @@ type BaseValue =
   | { kind: "duration"; value: number };  // a whole number of milliseconds
 ```
 
-A use of a constant in an action refers to its symbol, and the interpreter makes a new object from an object constant each time it is used.
+A use of a constant in an action refers to its symbol, and every use of it gives the same value, which is `readonly` ([ADR 0054](0054-read-only-values.md)).
 
 Trigger source parameters are constant expressions too ([ADR 0025](0025-trigger-sources.md)), so they are also held as their values.
 

@@ -70,7 +70,7 @@ trigger ChargeCard on TestCase
 
 - **Names.** Each member is the name of a secret that a module of the program declares. A name that no secret has is a compile-time error. If several modules declare a secret with that name, all of them get the value.
 - **Values.** Each value must have the secret's type: a `TEXT`, or an object that fits its model. It is written as a value, not as JSON.
-- **Constant.** Like every source parameter, `secrets` must be a constant expression ([ADR 0025](0025-trigger-sources.md)). An array can't be one, so a secret whose model requires an array can't be given.
+- **Constant.** Like every source parameter, `secrets` must be a constant expression ([ADR 0025](0025-trigger-sources.md)). An array of constant expressions is one ([ADR 0054](0054-read-only-values.md)), so a secret whose model holds collections can be given.
 - **Shared.** The whole object, or any value in it, can be a top-level constant ([ADR 0034](0034-top-level-constants.md)), including one imported from another module (below). It is checked just as an object written in place is.
 - **Left out.** A secret that isn't given is no problem until the test case reveals it. `reveal` then panics, naming the secret, so the test case fails.
 

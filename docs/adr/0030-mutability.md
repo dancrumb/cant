@@ -17,7 +17,7 @@ This means:
 - A nested block can shadow a name from an enclosing block, which is not a reassignment ([ADR 0018](0018-immutable-identifiers.md)).
 - Parameters and loop variables are constants ([ADR 0018](0018-immutable-identifiers.md), [ADR 0020](0020-action-parameters.md)).
 
-Values can still change without reassigning an identifier:
+Values can still change without reassigning an identifier, unless the identifier's type is `readonly` ([ADR 0054](0054-read-only-values.md)):
 
 - Collections are passed by reference, so a change made through one name is seen through every name that holds the collection ([ADR 0021](0021-collections.md)).
 - A model's fields are mutable, and objects are passed by reference too ([ADR 0027](0027-object-shapes.md)).

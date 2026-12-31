@@ -55,6 +55,7 @@ How `instanceOf` treats particular types:
 
 ### `UNKNOWN` and other types
 
+- **`readonly`.** A `readonly` value can only be used as a `readonly UNKNOWN`, and stays `readonly` when it is narrowed ([ADR 0054](0054-read-only-values.md)).
 - **`NOTHING`.** An `UNKNOWN` cannot hold `NOTHING`, since only an optional can ([ADR 0014](0014-optionals.md)). An `UNKNOWN`'s actual type can itself be an optional type, though, so it can hold an optional, including an empty one. `value instanceOf TEXT?` tells whether it does.
 - **`UNKNOWN?`.** An `UNKNOWN` always holds a value, while an `UNKNOWN?` may hold `NOTHING`, like any other optional. `isEmpty` and `orElse` work on an `UNKNOWN?`, but not on an `UNKNOWN` ([ADR 0016](0016-handling-optional-values.md)).
 - **Collections.** `UNKNOWN` can be the element type of a collection, as in `[UNKNOWN]`, `{UNKNOWN}` or `SET(UNKNOWN)`. An element of such a collection can be an `UNKNOWN` whose actual type is an optional, including an empty one. The element's type is `UNKNOWN`, not an optional, so this does not break the rule that a collection's elements cannot be optional ([ADR 0021](0021-collections.md)), but it is the one way an optional value, or an empty one, can be stored in a collection.

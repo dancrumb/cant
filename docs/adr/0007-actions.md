@@ -59,7 +59,7 @@ DefaultValue       = ":=", Expression ;
 ### Types
 
 ```ebnf
-TypeRef    = BaseType | UnknownKeyword | Enum | ArrayType | MapType | SetType | Identifier | QualifiedIdentifier ;
+TypeRef    = BaseType | UnknownKeyword | Enum | ArrayType | MapType | SetType | ReadOnlyType | Identifier | QualifiedIdentifier ;
 Enum       = EnumKeyword, "(", ConstantValue, {",", ConstantValue}, ")" ;
 ```
 

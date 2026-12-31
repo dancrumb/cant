@@ -149,7 +149,7 @@ customer.name := "Ada"
 customer["age"] := 37
 ```
 
-Since objects are passed by reference, every name that holds the object sees the change.
+Since objects are passed by reference, every name that holds the object sees the change. An object whose type is `readonly`, as every constant's is, can't be changed ([ADR 0054](0054-read-only-values.md)).
 
 An object of a model always has exactly the model's fields. Fields cannot be added to it or removed from it at runtime, as members can be added to and deleted from a map ([ADR 0021](0021-collections.md)):
 
