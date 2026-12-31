@@ -9,6 +9,7 @@ import {
   equal,
   number,
   text,
+  baseOf,
   toText,
   type BaseValue,
   type Value,
@@ -50,8 +51,8 @@ class Stop extends Error {
 
 /**
  * Evaluate a constant expression (docs/adr/0023-error-handling.md, 0034): literals, strings,
- * enum members, constants, objects, and the operators on them (docs/adr/0019-operators.md,
- * 0026). Anything else, such as a call or a collection, is not a constant expression.
+ * enum members, constants, objects, collections (docs/adr/0054-read-only-values.md), and the operators on them (docs/adr/0019-operators.md,
+ * 0026). Anything else, such as a call, or reading from a collection, is not a constant expression.
  *
  * The compiler has already checked the expression's types, so an operand of the wrong type ends
  * evaluation as not constant rather than being reported again.
@@ -103,6 +104,19 @@ continue;
           members.push([name, this.value(item.value)]);
         }
         return { kind: 'object', members };
+      }
+      case 'array':
+        return { kind: 'array', elements: expression.elements.map((element) => this.value(element)) };
+      case 'set': {
+        // A set holds no two equal values (docs/adr/0021-collections.md#sets).
+        const elements: Value[] = [];
+        for (const element of expression.elements) {
+          const value = this.value(element);
+          if (!elements.some((held) => equal(held, value))) {
+            elements.push(value);
+          }
+        }
+        return { kind: 'set', elements };
       }
       case 'member': {
         const object = expression.object;
@@ -169,7 +183,7 @@ return boolean(left);
 }
       return boolean(this.boolean(expression.right));
     }
-    if (operator === 'orElse' || operator === 'in') {
+    if (operator === 'orElse') {
 return notConstant(expression);
 }
 
@@ -181,6 +195,19 @@ return boolean(equal(leftValue, rightValue));
     if (operator === '!=') {
 return boolean(!equal(leftValue, rightValue));
 }
+    if (operator === 'in') {
+      switch (rightValue.kind) {
+        case 'array':
+        case 'set':
+          return boolean(rightValue.elements.some((element) => equal(element, leftValue)));
+        // An object value can be given for a map, which the compiler hasn't converted yet.
+        case 'map':
+        case 'object':
+          return boolean(rightValue.members.some(([name]) => name === toText(leftValue)));
+        default:
+          return notConstant(expression);
+      }
+    }
     if (operator === '<' || operator === '<=' || operator === '>' || operator === '>=') {
       const order = compare(leftValue, rightValue);
       if (order === undefined) {
@@ -298,10 +325,6 @@ export function arithmetic(operator: BinaryOperator, left: BaseValue, right: Bas
       return invalid;
   }
 }
-
-/** A base value, or an enum member's value, which operators act on. */
-const baseOf = (value: Value): BaseValue | undefined =>
-  value.kind === 'object' ? undefined : value.kind === 'enum' ? value.value : value;
 
 const notConstant = (expression: Expression): never => {
   throw new Stop({ kind: 'notConstant', expression });

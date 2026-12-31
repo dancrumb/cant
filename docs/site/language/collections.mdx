@@ -121,6 +121,83 @@ IO::write("${first == second} ${first == first}\n")
 false true
 ```
 
+## Keep a collection in a constant
+
+```cant regions.cant
+import IO
+
+const REGIONS := ["eu", "us"]
+const LIMITS: {NUMBER} := { eu := 100, us := 250 }
+
+action Main(): VOID
+    body
+        for region in REGIONS
+            IO::write("- ${region}\n")
+        IO::write("Limit in the EU: ${LIMITS.eu orElse 0}\n")
+
+trigger Main on Start
+```
+
+```text Output
+- eu
+- us
+Limit in the EU: 100
+```
+
+Every part of the collection must be something the compiler can work out, such as a literal or another constant. Nothing can change a constant's collection, so its type is always `readonly`.
+
+## Promise not to change a collection
+
+Put `readonly` before a parameter's type to say that the action won't change what it's given:
+
+```cant report.cant
+import IO
+import Collections
+
+const REGIONS := ["eu", "us"]
+
+action Report(regions: readonly [TEXT]): VOID
+    body
+        IO::write("${Collections::length(regions)} regions: ${regions}\n")
+
+action Main(): VOID
+    body
+        Report(regions := REGIONS)
+        Report(regions := ["ap"])
+
+trigger Main on Start
+```
+
+```text Output
+2 regions: eu, us
+1 regions: ap
+```
+
+- `readonly` works on arrays, maps, sets, models and `UNKNOWN`. It covers everything inside them too.
+- An action has to take a `readonly` parameter before you can give it a constant's collection or object. Use it for any action that only reads what it's given.
+- A collection that you can change fits a `readonly` parameter, but not the other way round.
+
+To change a `readonly` collection, make a copy with `Collections::copy`:
+
+```cant tags.cant
+import IO
+import Collections
+
+const TAGS := SET("sale")
+
+action Main(): VOID
+    body
+        tags := Collections::copy(TAGS)
+        Collections::add(set := tags, value := "new")
+        IO::write("${tags}; ${TAGS}\n")
+
+trigger Main on Start
+```
+
+```text Output
+sale, new; sale
+```
+
 ## Index and change a collection
 
 <Warning>

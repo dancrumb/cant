@@ -7,7 +7,7 @@ import type {
   ModelDeclaration,
   TypeRef,
 } from '@dancrumb/cant-shared';
-import { dateTimeMilliseconds, durationMilliseconds } from '@dancrumb/cant-shared';
+import { dateTimeMilliseconds, durationMilliseconds, type BaseValue } from '@dancrumb/cant-shared';
 import type { ModuleSymbol } from './modules.ts';
 import type { References } from './resolve.ts';
 
@@ -21,6 +21,9 @@ export type EnumValue = string;
  *
  * `readonly` is set on a type whose value can't be changed through it (docs/adr/0054-read-only-values.md).
  * `asReadonly` sets it, on what is inside the type too.
+ *
+ * `fresh` is set on the type of a collection or an object that nothing else holds yet, such as one
+ * written in place, so that what it holds can still be given a wider type. Giving it a name ends that.
  */
 export type Type =
   | { kind: 'base'; name: BaseName }
@@ -35,12 +38,12 @@ export type Type =
    */
   | { kind: 'unchecked' }
   | { kind: 'enum'; name?: string; symbol?: ModuleSymbol; values: ReadonlySet<EnumValue>; valueType: BaseName | undefined }
-  | { kind: 'array'; element: Type; readonly?: true }
-  | { kind: 'map'; value: Type; readonly?: true }
-  | { kind: 'set'; element: Type; readonly?: true }
+  | { kind: 'array'; element: Type; readonly?: true; fresh?: true }
+  | { kind: 'map'; value: Type; readonly?: true; fresh?: true }
+  | { kind: 'set'; element: Type; readonly?: true; fresh?: true }
   | { kind: 'model'; symbol: ModuleSymbol; declaration: ModelDeclaration; readonly?: true }
   /** An object value, matched by structure (docs/adr/0027-object-shapes.md). */
-  | { kind: 'anonymous'; fields: ReadonlyMap<string, Type>; readonly?: true }
+  | { kind: 'anonymous'; fields: ReadonlyMap<string, Type>; readonly?: true; fresh?: true }
   | { kind: 'entity'; symbol: ModuleSymbol; declaration: EntityDeclaration }
   /**
    * An error (docs/adr/0023-error-handling.md): a specific one, given by `symbol`, or, without
@@ -156,6 +159,38 @@ export const asReadonly = (type: Type): Type => withReadonly(type, true);
 /** The type of a copy, nothing in which is `readonly`. */
 export const asCopied = (type: Type): Type => withReadonly(type, false);
 
+/** The type, and those inside it, with `fresh` set or not on each collection and object that isn't `readonly`. */
+function withFresh(type: Type, fresh: boolean): Type {
+  const inside = (inner: Type): Type => withFresh(inner, fresh);
+  if (isReadonly(type)) {
+    return type;
+  }
+  const flag = fresh ? { fresh } : {};
+  switch (type.kind) {
+    case 'array':
+    case 'set':
+      return { kind: type.kind, element: inside(type.element), ...flag };
+    case 'map':
+      return { kind: 'map', value: inside(type.value), ...flag };
+    case 'anonymous':
+      return { kind: 'anonymous', fields: new Map([...type.fields].map(([name, field]) => [name, inside(field)])), ...flag };
+    case 'optional':
+      return { kind: 'optional', inner: inside(type.inner) };
+    case 'result':
+      return { ...type, value: inside(type.value) };
+    default:
+      return type;
+  }
+}
+
+/** The type of a value that nothing else holds, such as a copy. */
+export const asFresh = (type: Type): Type => withFresh(type, true);
+/** The type of a value that something else may hold, such as one with a name. */
+export const asHeld = (type: Type): Type => withFresh(type, false);
+
+/** Whether a type is of a value that nothing else holds, or that has nothing inside it to hold. */
+export const isFresh = (type: Type): boolean => ('fresh' in type || !['array', 'set', 'map', 'anonymous'].includes(type.kind));
+
 /** A type that isn't `readonly` itself, though what is inside it still is, as for a new collection of the same elements. */
 export function holderOf(type: Type): Type {
   if (!isReadonly(type)) {
@@ -182,6 +217,12 @@ export function constantKey(value: ConstantValue): { key: EnumValue; type: BaseN
     case 'duration':
       return { key: `DURATION:${String(durationMilliseconds(value.value))}`, type: 'DURATION' };
   }
+}
+
+/** The key of a base value the compiler has worked out, which is the one `constantKey` gives its literal. */
+export function valueKey(value: BaseValue): EnumValue {
+  const name = { text: 'TEXT', number: 'NUMBER', boolean: 'BOOLEAN', dateTime: 'DATE_TIME', duration: 'DURATION' }[value.kind];
+  return `${name}:${String(value.value)}`;
 }
 
 /** Write a type as a program would. */
@@ -363,6 +404,21 @@ export function holdsStream(type: Type): boolean {
 export const isSecret = (type: Type): boolean =>
   type.kind === 'secret' || (type.kind === 'optional' && isSecret(type.inner)) || (type.kind === 'result' && isSecret(type.value));
 
+/**
+ * Whether a collection or an object of `from`, which holds `held`, could be given something
+ * `readonly` through `to`, which holds `expected`, though whoever else has it could then change it
+ * (docs/adr/0054-read-only-values.md#passing-values).
+ */
+function gainsReadonly(from: Type & { fresh?: true }, to: Type, held: Type, expected: Type): boolean {
+  if (from.fresh === true || isReadonly(to)) {
+    return false;
+  }
+  const plain = held.kind === 'optional' ? held.inner : held;
+  const wanted = expected.kind === 'optional' ? expected.inner : expected;
+  // Something with nothing inside it to change, such as a `TEXT`, has no `readonly` type.
+  return isReadonly(wanted) && !isReadonly(plain) && isReadonly(asReadonly(plain));
+}
+
 /** Make the assignability rules, given how to find a named model's fields. */
 export function createAssignable(modelFields: ModelFields): Assignable {
   const assignable: Assignable = (from, to, options = {}) => {
@@ -411,10 +467,13 @@ return [...from.values].every((value) => to.values.has(value));
         return false;
       case 'array':
       case 'set':
-        return from.kind === to.kind && (from.element.kind === 'nothing' || assignable(from.element, to.element));
+        return (
+          from.kind === to.kind &&
+          (from.element.kind === 'nothing' || (assignable(from.element, to.element) && !gainsReadonly(from, to, from.element, to.element)))
+        );
       case 'map':
         if (from.kind === 'map') {
-return from.value.kind === 'nothing' || assignable(from.value, to.value);
+return from.value.kind === 'nothing' || (assignable(from.value, to.value) && !gainsReadonly(from, to, from.value, to.value));
 }
         // An object value can be a map when every member is of the map's type (docs/adr/0021-collections.md).
         if (from.kind === 'anonymous') {
@@ -433,7 +492,7 @@ return sameSymbol(from.symbol, to.symbol);
           from.fields.size === to.fields.size &&
           [...to.fields].every(([name, field]) => {
             const given = from.fields.get(name);
-            return given !== undefined && assignable(given, field);
+            return given !== undefined && assignable(given, field) && !gainsReadonly(from, to, given, field);
           })
         );
       case 'entity':
@@ -453,7 +512,7 @@ return sameSymbol(from.symbol, to.symbol);
       case 'collection': {
         // An array, a map or a set is a Collection<T> of its elements (docs/adr/0021-collections.md).
         const element = from.kind === 'array' || from.kind === 'set' ? from.element : from.kind === 'map' ? from.value : undefined;
-        return element !== undefined && (element.kind === 'nothing' || assignable(element, to.element));
+        return element !== undefined && (element.kind === 'nothing' || (assignable(element, to.element) && !gainsReadonly(from, to, element, to.element)));
       }
       case 'void':
       case 'nothing':

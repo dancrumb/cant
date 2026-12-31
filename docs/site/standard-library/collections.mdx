@@ -8,15 +8,17 @@ For how collections work in the language, see [Collections](/language/collection
 ## Any collection
 
 ```text wrap
-length(coll: Collection<T>): NUMBER
-size(coll: Collection<T>): NUMBER
-join(coll: Collection<T>, delim: TEXT): TEXT
-concat(src: C, tgt: C): C
+length(coll: readonly Collection<T>): NUMBER
+size(coll: readonly Collection<T>): NUMBER
+join(coll: readonly Collection<T>, delim: TEXT): TEXT
+concat(src: readonly C, tgt: readonly C): C
+copy(value: readonly T): T
 ```
 
 - `length` and `size` give the number of values. They only differ for an array with empty slots: `length` counts them, and `size` doesn't.
 - `join` turns the values into text, with `delim` between them.
 - `concat` makes a new collection from two of the same type: `tgt`'s values, then `src`'s. If two maps share a name, the new map has `src`'s value. For sets, you get every value from both.
+- `copy` gives a copy of a collection or an object, and of everything inside it. The copy can be changed, even if the original is [`readonly`](/language/collections#promise-not-to-change-a-collection). Stored entities inside it aren't copied.
 
 ```cant
 IO::write("${Collections::join(coll := ["a", "b", "c"], delim := " | ")}\n")
@@ -31,8 +33,8 @@ a | b | c
 ## Maps
 
 ```text wrap
-keys(map: {T}): [TEXT]
-values(map: {T}): [T]
+keys(map: readonly {T}): [TEXT]
+values(map: readonly {T}): [T]
 ```
 
 ```cant
@@ -47,9 +49,9 @@ IO::write("${Math::sum(prices)}\n")
 ## Sets
 
 ```text wrap
-intersect(first: SET(T), second: SET(T)): SET(T)
-difference(base: SET(T), exclude: SET(T)): SET(T)
-isSubset(subset: SET(T), superset: SET(T)): BOOLEAN
+intersect(first: readonly SET(T), second: readonly SET(T)): SET(T)
+difference(base: readonly SET(T), exclude: readonly SET(T)): SET(T)
+isSubset(subset: readonly SET(T), superset: readonly SET(T)): BOOLEAN
 add(set: SET(T), value: T): VOID
 remove(set: SET(T), value: T): VOID
 ```
@@ -57,6 +59,7 @@ remove(set: SET(T), value: T): VOID
 - `intersect` gives the values that are in both sets.
 - `difference` gives the values of `base` that aren't in `exclude`.
 - `isSubset` says whether every value of `subset` is also in `superset`.
+- `add` and `remove` change the set they're given.
 
 ```cant
 mine := SET("tea", "milk")
@@ -69,7 +72,3 @@ IO::write("${Collections::difference(base := mine, exclude := yours)}\n")
 milk
 tea
 ```
-
-<Warning>
-`add` and `remove` are meant to change a set in place, but in 0.20.0 they leave it as it was, without an error. Make a new set with `concat` or `difference` instead.
-</Warning>

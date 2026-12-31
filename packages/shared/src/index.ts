@@ -13,6 +13,7 @@ export { arithmetic, evaluate } from './evaluate.ts';
 export type { ArithmeticResult, Evaluation, EvaluationScope, RaisedError } from './evaluate.ts';
 
 export {
+  baseOf,
   compare,
   DATE_TIME_LIMIT,
   dateTimeMilliseconds,
@@ -24,7 +25,7 @@ export {
   numberToText,
   toText,
 } from './values.ts';
-export type { BaseValue, EnumValue, ObjectInstance, Value } from './values.ts';
+export type { BaseValue, CollectionValue, EnumValue, ObjectInstance, Value } from './values.ts';
 
 export { COMPILED_FORMAT } from './compiled.ts';
 export type * from './compiled.ts';

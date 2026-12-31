@@ -1,4 +1,5 @@
 import {
+  baseOf,
   evaluate,
   type BaseValue,
   type ConstDeclaration,
@@ -23,13 +24,22 @@ export const symbolId = (symbol: ModuleSymbol): string => `${symbol.module}#${sy
 export class ConstantValues {
   private readonly references: References;
   private readonly idOf: (symbol: ModuleSymbol) => string;
+  private readonly convert: (declaration: ConstDeclaration, value: Value) => Value;
   private readonly values = new Map<ConstDeclaration, Evaluation>();
   private readonly working = new Set<ConstDeclaration>();
 
-  /** `idOf` names an enum's symbol in the values it gives, as a compiled program names it. */
-  constructor(references: References, idOf: (symbol: ModuleSymbol) => string = symbolId) {
+  /**
+   * `idOf` names an enum's symbol in the values it gives, as a compiled program names it, and
+   * `convert` gives a constant's value the type that the constant declares.
+   */
+  constructor(
+    references: References,
+    idOf: (symbol: ModuleSymbol) => string = symbolId,
+    convert: (declaration: ConstDeclaration, value: Value) => Value = (_, value) => value,
+  ) {
     this.references = references;
     this.idOf = idOf;
+    this.convert = convert;
   }
 
   /** What evaluating a top-level constant's value gives. A constant that depends on itself isn't constant. */
@@ -41,6 +51,9 @@ return { kind: 'notConstant', expression: constant.value };
 }
       this.working.add(constant);
       result = evaluate(constant.value, this.scope());
+      if (result.kind === 'value') {
+        result = { kind: 'value', value: this.convert(constant, result.value) };
+      }
       this.working.delete(constant);
       this.values.set(constant, result);
     }
@@ -91,10 +104,11 @@ return undefined;
         let value: BaseValue = { kind: 'text', value: found.name.value };
         if (found.value !== undefined) {
           const result = evaluate(found.value, this.scope());
-          if (result.kind !== 'value' || result.value.kind === 'enum' || result.value.kind === 'object') {
+          const base = result.kind !== 'value' || result.value.kind === 'enum' ? undefined : baseOf(result.value);
+          if (base === undefined) {
 return undefined;
 }
-          value = result.value;
+          value = base;
         }
         return { kind: 'enum', enum: this.idOf(symbol), value };
       },

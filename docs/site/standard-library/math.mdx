@@ -33,9 +33,9 @@ IO::write("${Math::round(number := 0.1 + 0.2, places := 2)}\n")
 ## Totals and comparisons
 
 ```text wrap
-sum(numbers: Collection<NUMBER>): NUMBER
-min(numbers: Collection<NUMBER>): NUMBER?
-max(numbers: Collection<NUMBER>): NUMBER?
+sum(numbers: readonly Collection<NUMBER>): NUMBER
+min(numbers: readonly Collection<NUMBER>): NUMBER?
+max(numbers: readonly Collection<NUMBER>): NUMBER?
 abs(number: NUMBER): NUMBER
 sign(number: NUMBER): NUMBER
 ```

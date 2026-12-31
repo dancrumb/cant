@@ -1,5 +1,5 @@
 import type { BinaryOperator, Cardinality, HttpMethod } from './ast.ts';
-import type { BaseValue, Value } from './values.ts';
+import type { BaseValue, EnumValue, Value } from './values.ts';
 
 /**
  * A compiled program: what the compiler gives the interpreter, with every name resolved and
@@ -13,7 +13,7 @@ export interface CompiledProgram {
   entry: ModuleId;
   types: Record<SymbolId, CompiledType>;
   actions: Record<SymbolId, CompiledAction>;
-  constants: Record<SymbolId, Value>;
+  constants: Record<SymbolId, CompiledConstant>;
   /** Every secret the program's modules declare, which are read when it starts (docs/adr/0049-secrets.md). */
   secrets: Record<SymbolId, CompiledSecret>;
   /** Every data store that an entity has an affinity with (docs/adr/0050-data-stores.md). */
@@ -239,6 +239,20 @@ export interface CompiledHttp {
   /** The status for each error that a client is told about. */
   errors: Record<SymbolId, number>;
 }
+
+/**
+ * A constant's value. Where it holds an object or a collection that belongs to another constant, it
+ * says where that is, so that every use of a constant gives the same one, even once the program has
+ * been written as JSON (docs/adr/0054-read-only-values.md#constants).
+ */
+export type CompiledConstant =
+  | BaseValue
+  | EnumValue
+  | { kind: 'object'; model?: SymbolId; members: [name: string, value: CompiledConstant][] }
+  | { kind: 'map'; members: [name: string, value: CompiledConstant][] }
+  | { kind: 'array' | 'set'; elements: CompiledConstant[] }
+  /** The value of `symbol`, or, with a `path`, of the member it leads to, through one object after another. */
+  | { kind: 'constant'; symbol: SymbolId; path: string[] };
 
 export interface CompiledTrigger {
   action: SymbolId;

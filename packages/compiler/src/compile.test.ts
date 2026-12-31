@@ -442,3 +442,46 @@ test("records cant::Errors' built-in errors, from its source, whether or not the
   assert.ok(builtIns(plain).every(([, type]) => JSON.stringify(type) === JSON.stringify({ kind: 'error' })));
   assert.deepEqual(builtIns(imports), builtIns(plain));
 });
+
+test('holds constant collections as values, and refers to what belongs to another constant', () => {
+  const { program } = compiled({
+    '/app/main.cant': [
+      'enum Status',
+      '    open',
+      'model Team',
+      '    status?: Status := Status.open',
+      '    limits?: {NUMBER} := { eu := 1 }',
+      'const regions := ["eu", "us"]',
+      'const statuses: SET(Status) := SET("open", Status.open)',
+      'const teams: {Team} := { core := {} }',
+      'const settings := { regions := regions, inner := { list := ["x"] } }',
+      'const again := settings',
+      'const list := [settings.inner.list, regions]',
+    ],
+  });
+  const open = { kind: 'enum', enum: 'main.cant#Status', value: { kind: 'text', value: 'open' } };
+  const one = { kind: 'number', value: 1 };
+  assert.deepEqual(program.constants, {
+    'main.cant#regions': { kind: 'array', elements: [{ kind: 'text', value: 'eu' }, { kind: 'text', value: 'us' }] },
+    'main.cant#statuses': { kind: 'set', elements: [open] },
+    'main.cant#teams': {
+      kind: 'map',
+      members: [['core', { kind: 'object', model: 'main.cant#Team', members: [['status', open], ['limits', { kind: 'map', members: [['eu', one]] }]] }]],
+    },
+    'main.cant#settings': {
+      kind: 'object',
+      members: [
+        ['regions', { kind: 'constant', symbol: 'main.cant#regions', path: [] }],
+        ['inner', { kind: 'object', members: [['list', { kind: 'array', elements: [{ kind: 'text', value: 'x' }] }]] }],
+      ],
+    },
+    'main.cant#again': { kind: 'constant', symbol: 'main.cant#settings', path: [] },
+    'main.cant#list': {
+      kind: 'array',
+      elements: [
+        { kind: 'constant', symbol: 'main.cant#settings', path: ['inner', 'list'] },
+        { kind: 'constant', symbol: 'main.cant#regions', path: [] },
+      ],
+    },
+  });
+});

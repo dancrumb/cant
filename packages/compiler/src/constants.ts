@@ -140,7 +140,7 @@ checkDefaultCycles(declaration.data, 'field', program.locals, report);
 const notConstant = (offending: Expression, what: string): Diagnostic =>
   error(
     'not-constant',
-    `${what} must be a constant expression, which the compiler can work out before the program runs: literals, enum values, constants, and operators, strings and objects made of them. ${describeOffending(offending)}`,
+    `${what} must be a constant expression, which the compiler can work out before the program runs: literals, enum values, constants, and operators, strings, objects and collections made of them. ${describeOffending(offending)}`,
     offending.position,
   );
 
@@ -148,9 +148,9 @@ function describeOffending(expression: Expression): string {
   switch (expression.type) {
     case 'call':
       return 'A call is not.';
-    case 'array':
-    case 'set':
-      return "A collection is not, since its contents can change.";
+    case 'binary':
+    case 'unary':
+      return "Reading from a collection is not, since what it asks for might not be there.";
     case 'identifier':
     case 'qualifiedIdentifier':
       return 'This name is not a constant.';
@@ -222,15 +222,29 @@ return offending;
         return this.offending(expression.object, { secrets });
       case 'index':
         return this.offending(expression.object, { secrets }) ?? this.offending(expression.index, { secrets });
+      case 'array':
+      case 'set':
+        for (const element of expression.elements) {
+          const offending = this.offending(element, { secrets });
+          if (offending !== undefined) {
+            return offending;
+          }
+        }
+        return undefined;
       case 'unary':
+        // Only what is read from a collection can be empty (docs/adr/0054-read-only-values.md#deferred).
+        if (expression.operator === 'isEmpty') {
+          return expression;
+        }
         return this.offending(expression.argument, { secrets });
       case 'binary':
+        if (expression.operator === 'orElse') {
+          return expression;
+        }
         return this.offending(expression.left, { secrets }) ?? this.offending(expression.right, { secrets });
       case 'instanceOf':
         return this.offending(expression.value, { secrets });
       case 'call':
-      case 'array':
-      case 'set':
       case 'canPredicate':
       case 'rolePredicate':
       case 'isPredicate':

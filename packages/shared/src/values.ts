@@ -1,11 +1,11 @@
 /**
  * Values, as the compiler works them out for constant expressions and the interpreter holds them
- * at runtime (docs/adr/0039-compiled-programs.md). For now, only the values that constant
- * expressions can have: collections, files and entities are still to come.
+ * at runtime (docs/adr/0039-compiled-programs.md): only the values that constant expressions can
+ * have, so not files or entities.
  *
  * A value is plain data, so it can be written to and read from JSON.
  */
-export type Value = BaseValue | EnumValue | ObjectInstance;
+export type Value = BaseValue | EnumValue | ObjectInstance | CollectionValue;
 
 /** A value of one of the base types (docs/adr/0012-base-types.md, 0026). */
 export type BaseValue =
@@ -34,6 +34,27 @@ export interface ObjectInstance {
   /** The model's symbol, `<module>#<name>`. */
   model?: string;
   members: [name: string, value: Value][];
+}
+
+/** An array, a set or a map (docs/adr/0021-collections.md), with its elements or members in order. */
+export type CollectionValue =
+  | { kind: 'array'; elements: Value[] }
+  | { kind: 'set'; elements: Value[] }
+  | { kind: 'map'; members: [name: string, value: Value][] };
+
+/** A base value, or an enum member's, or `undefined` for a value that holds others. */
+export function baseOf(value: Value): BaseValue | undefined {
+  switch (value.kind) {
+    case 'object':
+    case 'array':
+    case 'set':
+    case 'map':
+      return undefined;
+    case 'enum':
+      return value.value;
+    default:
+      return value;
+  }
 }
 
 export const text = (value: string): BaseValue => ({ kind: 'text', value });
@@ -100,15 +121,15 @@ return Number.NaN;
 
 /**
  * Whether two values are equal under `==` (docs/adr/0019-operators.md): base values by value,
- * enum values by their members' values, whatever enum they belong to, and objects only when they
- * are the same object.
+ * enum values by their members' values, whatever enum they belong to, and objects and collections
+ * only when they are the same one.
  */
 export function equal(a: Value, b: Value): boolean {
-  if (a.kind === 'object' || b.kind === 'object') {
-return a === b;
-}
-  const left = a.kind === 'enum' ? a.value : a;
-  const right = b.kind === 'enum' ? b.value : b;
+  const left = baseOf(a);
+  const right = baseOf(b);
+  if (left === undefined || right === undefined) {
+    return a === b;
+  }
   return left.kind === right.kind && left.value === right.value;
 }
 
@@ -118,11 +139,11 @@ return a === b;
  * enum values by their members' values.
  */
 export function compare(a: Value, b: Value): number | undefined {
-  if (a.kind === 'object' || b.kind === 'object') {
-return undefined;
-}
-  const left = a.kind === 'enum' ? a.value : a;
-  const right = b.kind === 'enum' ? b.value : b;
+  const left = baseOf(a);
+  const right = baseOf(b);
+  if (left === undefined || right === undefined) {
+    return undefined;
+  }
   if (left.kind !== right.kind || left.kind === 'boolean') {
 return undefined;
 }
@@ -145,12 +166,28 @@ export function toText(value: Value): string {
     case 'enum':
       return toText(value.value);
     case 'object':
-      // One layer deep: an object inside is written as its model's name, or `model`.
-      return value.members
-        .map(([name, member]) => `${name}: ${member.kind === 'object' ? modelName(member) : toText(member)}`)
-        .join(', ');
+      return value.members.map(([name, member]) => `${name}: ${fieldToText(member)}`).join(', ');
+    case 'array':
+    case 'set':
+      return value.elements.map(toText).join(', ');
+    case 'map':
+      return value.members.map(([name, member]) => `${name}: ${toText(member)}`).join(', ');
   }
 }
+
+/** An object's field as text, one layer deep: an object is its model's name, or `model`, and a collection is `collection`. */
+const fieldToText = (value: Value): string => {
+  switch (value.kind) {
+    case 'object':
+      return modelName(value);
+    case 'array':
+    case 'set':
+    case 'map':
+      return 'collection';
+    default:
+      return toText(value);
+  }
+};
 
 const modelName = (object: ObjectInstance): string =>
   object.model === undefined ? 'model' : object.model.slice(object.model.lastIndexOf('#') + 1);

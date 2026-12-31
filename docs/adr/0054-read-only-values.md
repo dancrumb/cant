@@ -49,6 +49,7 @@ Each is a compile-time error. An object value or a collection given where a `rea
 
 - **A value that can be changed can be used where a `readonly` one is expected.** So `Report` above takes any `[TEXT]`.
 - **A `readonly` value can't be used where one that can be changed is expected.** There is no way to convert one, unlike a cast in C. A program that needs one it can change makes a copy (below).
+- **What a collection holds must be as changeable as its type says.** A `[[TEXT]]` can't be used where a `[readonly [TEXT]]` is expected, since a `readonly [TEXT]` could then be put in it, and changed by whoever else holds it. It is a compile-time error, unless nothing else can hold the outer collection, because it is written in place, as in `[names]`, or is a copy (below). A `readonly [readonly [TEXT]]` takes any `[[TEXT]]`, since nothing can be put in it. The same goes for maps, sets and objects without a model.
 
 `readonly` is about the reference, not the value. If another name holds the same collection without `readonly`, it can still be changed through that name, and the change is seen through both.
 
@@ -87,9 +88,9 @@ const retryPolicy: RetryPolicy := { attempts := 3, backoffSeconds := 2 }
 ```
 
 - **Always read-only.** A constant that holds a collection or an object is `readonly`, whether or not its declared type says so. `regions` above is a `readonly [TEXT]`.
-- **One value.** Every use of a constant gives the same collection or object. Nothing can change it, so it can be shared by actions that run at the same time, and `regions == regions` is `true`. Before, each use of a constant object gave a new one ([ADR 0023](0023-error-handling.md)).
+- **One value.** Every use of a constant gives the same collection or object, including where another constant holds it. Nothing can change it, so it can be shared by actions that run at the same time, and `regions == regions` is `true`. Before, each use of a constant object gave a new one ([ADR 0023](0023-error-handling.md)). A default that only a running program can work out, such as `@now`, is worked out the first time the constant is used.
 - **Sets.** Equal elements of a constant set are kept once, as they are in any set.
-- **Enums.** A base value given where the declared type has an enum is converted by the compiler, so one that isn't a member is a compile-time error ([ADR 0013](0013-enums.md)).
+- **Enums.** A base value given where the declared type has an enum is converted by the compiler, so one that isn't a member is a compile-time error ([ADR 0013](0013-enums.md)). The same goes for the values in a test case's `subject` and `secrets`.
 - **Values written in place.** `["eu", "us"]` in an action's body still makes a new array each time it runs, which can be changed. A name that holds it isn't a constant expression, as before.
 - **Source parameters.** They must be constant expressions ([ADR 0025](0025-trigger-sources.md)), so they can now hold collections. A test case can give a `subject` or a secret whose model needs one ([ADR 0037](0037-test-case-trigger-source.md), [ADR 0052](0052-running-tests.md)).
 
@@ -136,7 +137,7 @@ Native code is given a copy of a `readonly` value, since JavaScript can't stop a
 ## Deferred
 
 - **Values that nothing can change.** `readonly` doesn't promise that a value never changes, only that it won't change through this reference. Only a constant's value never changes.
-- **Reading from a constant in a constant expression,** such as `limits.eu` in a source's parameter.
+- **Reading from a constant in a constant expression,** such as `limits.eu` in a source's parameter, or in another constant. For now, it is a compile-time error. A member of a constant object, such as `retryPolicy.attempts`, can be read, as before.
 - **`readonly` by default.** Parameters could be `readonly` unless they say otherwise, but that would change every action that changes its parameters.
 - **Keeping the caller's type.** An action that returns part of what it is given has to choose whether that is `readonly`. Only the standard library's generic actions can follow what they are given.
 

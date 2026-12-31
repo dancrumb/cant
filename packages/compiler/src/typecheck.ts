@@ -24,6 +24,7 @@ import type {
   UpdateExpression,
   Value,
 } from "@dancrumb/cant-shared";
+import { baseOf, toText } from "@dancrumb/cant-shared";
 import type { Position } from "unist";
 import type { Locals } from "./bodies.ts";
 import { error, type Diagnostic } from "./diagnostic.ts";
@@ -44,6 +45,7 @@ import {
   fieldType,
   holdsStream,
   isBase,
+  isFresh,
   isSecret,
   NOTHING,
   NUMBER,
@@ -56,7 +58,10 @@ import {
   type TypeBindings,
   UNCHECKED,
   UNKNOWN,
+  valueKey,
   asCopied,
+  asFresh,
+  asHeld,
   asReadonly,
   holderOf,
   holdsReadonly,
@@ -116,6 +121,8 @@ const result = (
     : { kind: "result", value, errors, anyError };
 
 const COPY_HINT = "`Collections::copy` gives a copy that can be changed.";
+const NESTED_HINT =
+  "Something `readonly` could be put in it, and then changed by whatever else holds it. Pass a copy, which `Collections::copy` gives.";
 
 /** The type of what is read out of a value: `readonly`, if the value is (docs/adr/0054-read-only-values.md#how-far-it-goes). */
 const readFrom = (holder: Type, type: Type): Type =>
@@ -673,7 +680,9 @@ class TypeChecker {
     }
     const returned = this.returnType(action);
     return result(
-      bindings === undefined ? returned : substitute(returned, bindings),
+      bindings === undefined
+        ? returned
+        : asHeld(substitute(returned, bindings)),
       errors,
       anyError,
     );
@@ -727,17 +736,26 @@ class TypeChecker {
     let type: Type;
     if (constant.valueType === undefined) {
       type = this.value(constant.value, NO_FACTS).type;
+      if (type.kind === "optional") {
+        this.report(
+          error(
+            "not-constant",
+            `${constant.name.value}'s value must be a constant expression. Reading from a collection is not, since what it asks for might not be there.`,
+            constant.value.position,
+          ),
+        );
+        type = UNCHECKED;
+      }
     } else {
       type = typeOf(constant.valueType, this.references);
-      // A constant can declare an enum type and give one of its values (docs/adr/0034-top-level-constants.md).
-      this.expectValue(
+      this.expectConstant(
         constant.value,
-        type,
-        NO_FACTS,
+        asReadonly(type),
         `${constant.name.value}'s value`,
-        true,
       );
     }
+    // Every use gives the same value, so nothing can change it (docs/adr/0054-read-only-values.md#constants).
+    type = asReadonly(type);
     this.action = action;
     this.ignoring = ignoring;
     this.lenient = lenient;
@@ -1303,11 +1321,17 @@ class TypeChecker {
             ? TEXT
             : typeOf(declaration.valueType, this.references);
         const expected = declared.kind === "secret" ? declared.inner : declared;
-        if (!this.assignable(found, expected)) {
+        if (item !== undefined) {
+          this.expectConstant(
+            item.value,
+            asReadonly(expected),
+            `The value for the secret ${name}`,
+          );
+        } else if (!this.assignable(asReadonly(found), asReadonly(expected))) {
           this.mismatch(
             found,
             expected,
-            (item?.value ?? value).position,
+            value.position,
             `The value for the secret ${name}`,
           );
         }
@@ -1335,25 +1359,17 @@ class TypeChecker {
       entityName?.type === "qualifiedIdentifier"
         ? this.references.get(entityName)
         : undefined;
-    const fields = new Map<string, Type>();
-    for (const item of value.items) {
-      if (item.name.type === "builtIn") {
-        continue;
-      }
-      fields.set(
-        item.name.type === "string" ? textOf(item.name) : item.name.value,
-        this.value(item.value, NO_FACTS).type,
-      );
-    }
     const entity = symbol?.declaration;
-    if (entity?.type !== "entity") {
+    const model =
+      entity?.type === "entity" ? this.shared.modelOf(entity) : undefined;
+    if (entity?.type !== "entity" || model === undefined) {
+      for (const item of value.items) {
+        if (item.name.type !== "builtIn") {
+          this.value(item.value, NO_FACTS);
+        }
+      }
       return;
     }
-    const model = this.shared.modelOf(entity);
-    if (model === undefined) {
-      return;
-    }
-    const anonymous: Type = { kind: "anonymous", fields };
     const modelType: Type = {
       kind: "model",
       symbol: {
@@ -1364,7 +1380,11 @@ class TypeChecker {
       },
       declaration: model,
     };
-    if (!this.assignable(anonymous, modelType)) {
+    // The entity is given a copy, so it doesn't matter what is `readonly`.
+    const expected = asReadonly(modelType);
+    if (this.constantFields(value, expected) !== undefined) {
+      this.expectConstant(value, expected, "A test case's subject");
+    } else {
       this.report(
         error(
           "type-mismatch",
@@ -1585,7 +1605,11 @@ class TypeChecker {
       }
       this.bindings.set(target, typed.type);
       const known = this.constant(value);
-      if (known !== undefined) {
+      // One written in place can be changed, so what is in it isn't known for long.
+      if (
+        known !== undefined &&
+        (baseOf(known) !== undefined || isReadonly(typed.type))
+      ) {
         this.localValues.set(target, known);
       }
       if (typed.type.kind === "result") {
@@ -2119,6 +2143,116 @@ class TypeChecker {
     return typed;
   }
 
+  /**
+   * Check that a constant expression's value fits `expected`. The compiler converts its base values
+   * to the enums that are expected, wherever they are in it, so each must be a member
+   * (docs/adr/0054-read-only-values.md#constants).
+   */
+  private expectConstant(
+    expression: Expression,
+    expected: Type,
+    what: string,
+  ): void {
+    if (
+      (expression.type === "array" || expression.type === "set") &&
+      expected.kind === expression.type
+    ) {
+      for (const element of expression.elements) {
+        this.expectConstant(
+          element,
+          expected.element,
+          `Each element of this ${expected.kind}`,
+        );
+      }
+      this.shared.types.set(expression, expected);
+      this.shared.expected.set(expression, expected);
+      return;
+    }
+    if (expression.type === "object") {
+      const fields = this.constantFields(expression, expected);
+      if (fields !== undefined) {
+        const found = new Map<string, Type>();
+        for (const item of expression.items) {
+          const name = itemName(item);
+          const field = name === undefined ? undefined : fields(name);
+          if (name !== undefined && field !== undefined) {
+            this.expectConstant(item.value, field, `The value for ${name}`);
+            found.set(name, field);
+          }
+        }
+        this.shared.types.set(expression, {
+          kind: "anonymous",
+          fields: found,
+        });
+        this.shared.expected.set(expression, expected);
+        return;
+      }
+    }
+
+    const typed = this.value(expression, NO_FACTS);
+    this.shared.expected.set(expression, expected);
+    const known = this.constant(expression);
+    const base = known === undefined ? undefined : baseOf(known);
+    if (
+      !this.assignable(typed.type, expected, {
+        enumConversion: true,
+        ...(base !== undefined && { literal: valueKey(base) }),
+      })
+    ) {
+      if (
+        base !== undefined &&
+        expected.kind === "enum" &&
+        typed.type.kind === "base" &&
+        typed.type.name === expected.valueType
+      ) {
+        this.report(
+          error(
+            "type-mismatch",
+            `${what} must be ${describe(expected)}, but ${toText(base)} isn't one of its values.`,
+            expression.position,
+          ),
+        );
+        return;
+      }
+      this.mismatch(typed.type, expected, expression.position, what);
+    }
+  }
+
+  /**
+   * The type expected of each member of an object value given for a map or a model, or `undefined`
+   * if it isn't given for one, or doesn't have the model's fields.
+   */
+  private constantFields(
+    { items }: ObjectValue,
+    expected: Type,
+  ): ((name: string) => Type | undefined) | undefined {
+    if (expected.kind === "map") {
+      return () => expected.value;
+    }
+    if (expected.kind !== "model") {
+      return undefined;
+    }
+    const fields = this.shared.modelFields(expected.declaration);
+    const given = new Set(
+      items.flatMap((item) => {
+        const name = item.name.type === "builtIn" ? undefined : itemName(item);
+        return name === undefined ? [] : [name];
+      }),
+    );
+    if (
+      [...given].some((name) => !fields.has(name)) ||
+      [...fields].some(([name, { required }]) => required && !given.has(name))
+    ) {
+      return undefined;
+    }
+    return (name) => {
+      const type = fields.get(name)?.type;
+      return type === undefined
+        ? undefined
+        : readFrom(expected, type.kind === "optional" ? type.inner : type);
+    };
+  }
+
   private mismatch(
     found: Type,
     expected: Type,
@@ -2137,10 +2271,12 @@ class TypeChecker {
       error(
         "type-mismatch",
         `${what} must be ${describe(expected)}, but this is ${describe(found)}.${
-          holdsReadonly(found) &&
-          this.assignable(asCopied(found), expected)
-            ? ` ${COPY_HINT}`
-            : ""
+          this.assignable(asFresh(found), expected)
+            ? ` ${NESTED_HINT}`
+            : holdsReadonly(found) &&
+                this.assignable(asCopied(found), expected)
+              ? ` ${COPY_HINT}`
+              : ""
         }`,
         position,
       ),
@@ -2324,6 +2460,7 @@ class TypeChecker {
           type: {
             kind: expression.type,
             element: this.elements(expression.elements, facts),
+            fresh: true,
           },
         };
       case "object": {
@@ -2343,7 +2480,7 @@ class TypeChecker {
             type,
           );
         }
-        return { type: { kind: "anonymous", fields } };
+        return { type: { kind: "anonymous", fields, fresh: true } };
       }
       case "member":
         return {
@@ -2955,10 +3092,11 @@ class TypeChecker {
     if (name.type === "identifier") {
       const local = this.locals.get(name);
       if (local !== undefined) {
-        return (
+        // What a name holds can be reached through it, so it isn't only this use's.
+        return asHeld(
           facts.get(local.declaration) ??
-          this.bindings.get(local.declaration) ??
-          UNCHECKED
+            this.bindings.get(local.declaration) ??
+            UNCHECKED,
         );
       }
     }
@@ -3114,6 +3252,7 @@ class TypeChecker {
   /** The element type of an array or set value, all of whose elements must have one type (docs/adr/0021-collections.md). */
   private elements(elements: Expression[], facts: Facts): Type {
     let element: Type = NOTHING;
+    let fresh = true;
     for (const expression of elements) {
       const type = this.value(expression, facts).type;
       if (type.kind === "optional") {
@@ -3123,6 +3262,7 @@ class TypeChecker {
       if (this.heldSecret(type, expression.position)) {
         continue;
       }
+      fresh &&= isFresh(type);
       if (element.kind === "nothing") {
         element = type;
       } else if (!this.assignable(type, element)) {
@@ -3149,7 +3289,8 @@ class TypeChecker {
         }
       }
     }
-    return element;
+    // The type covers every element, so it is only fresh if they all are.
+    return fresh ? element : asHeld(element);
   }
 
   /** Report a `SECRET` put in an object or a collection, which can't hold one (docs/adr/0049-secrets.md). */
@@ -3607,6 +3748,7 @@ class TypeChecker {
       for (const [name, type] of bindings) {
         bindings.set(name, asCopied(type));
       }
+      return asFresh(this.actionResult(action, [], bindings));
     }
 
     // Changing a relationship is a statement that can raise CardinalityViolation, which `ignore`
@@ -4028,7 +4170,8 @@ class TypeChecker {
       );
     }
     // The result has the fallback's type (docs/adr/0016-handling-optional-values.md).
-    const given = this.assignable(value, fallback) ? fallback : value;
+    const chosen = this.assignable(value, fallback) ? fallback : value;
+    const given = isFresh(value) && isFresh(fallback) ? chosen : asHeld(chosen);
     return right.kind === "optional" ? optional(given) : given;
   }
 

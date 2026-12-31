@@ -7,6 +7,7 @@ import {
   toText,
   type CompiledAction,
   type CompiledCondition,
+  type CompiledConstant,
   type CompiledExpression,
   type CompiledHttp,
   type CompiledModel,
@@ -16,7 +17,6 @@ import {
   type CompiledTypeRef,
   type SourceMap,
   type SourcePosition,
-  type Value,
 } from '@dancrumb/cant-shared';
 import { closeDataStores, entityOf, openDataStores, type OpenStore } from './dataStores.ts';
 import { Entities, fieldValue } from './entities.ts';
@@ -248,6 +248,8 @@ class Interpreter {
   private result: RuntimeValue | undefined;
   /** The value of each secret, once they have been read. */
   private secrets: ReadonlyMap<string, RuntimeValue> = new Map();
+  /** The constants used so far. A request's interpreter has the program's. */
+  private constants = new Map<string, Promise<RuntimeValue>>();
   /** The operations on stored entities, once the data stores that hold them are open. */
   private entities: Entities;
   private stores: ReadonlyMap<string, OpenStore> = new Map();
@@ -265,6 +267,7 @@ class Interpreter {
   forRequest(): Interpreter {
     const interpreter = new Interpreter(this.program, this.streams, this.random);
     interpreter.secrets = this.secrets;
+    interpreter.constants = this.constants;
     interpreter.stores = this.stores;
     interpreter.entities = interpreter.entitiesIn(this.stores);
     return interpreter;
@@ -608,14 +611,46 @@ class Interpreter {
     }
   }
 
-  /** A constant the compiler converted to a model, with the defaults that only a running program can work out. */
-  private async completed(value: Value, position: SourcePosition): Promise<RuntimeValue> {
-    if (value.kind !== 'object') {
+  /** A top-level constant's value, which every use of it shares (docs/adr/0054-read-only-values.md#constants). */
+  private constant(symbol: string, position: SourcePosition): Promise<RuntimeValue> {
+    const known = this.constants.get(symbol);
+    if (known !== undefined) {
+      return known;
+    }
+    const value = this.program.constants[symbol];
+    if (value === undefined) {
+      throw new Panic(`${nameOf(symbol)} has no value in this compiled program.`, position);
+    }
+    const completed = this.completed(value, position);
+    this.constants.set(symbol, completed);
+    return completed;
+  }
+
+  /** A constant's value, or a value in a test case, that the compiler converted to a model, with the defaults that only a running program can work out. */
+  private async completed(value: CompiledConstant, position: SourcePosition): Promise<RuntimeValue> {
+    if (value.kind === 'constant') {
+      let held = await this.constant(value.symbol, position);
+      for (const name of value.path) {
+        held = await this.member(held, name, position);
+      }
+      return held;
+    }
+    if ('elements' in value) {
+      const elements: RuntimeValue[] = [];
+      for (const element of value.elements) {
+        elements.push(await this.completed(element, position));
+      }
+      return { kind: value.kind, elements };
+    }
+    if (!('members' in value)) {
       return value;
     }
     const members: [string, RuntimeValue][] = [];
     for (const [name, member] of value.members) {
       members.push([name, await this.completed(member, position)]);
+    }
+    if (value.kind === 'map') {
+      return { kind: 'map', members };
     }
     return value.model === undefined ? { kind: 'object', members } : this.construct(value.model, members, position);
   }
@@ -843,11 +878,7 @@ class Interpreter {
         return expression.value;
       case 'constant': {
         // The compiler works out every top-level constant (docs/adr/0034-top-level-constants.md).
-        const value = this.program.constants[expression.symbol];
-        if (value === undefined) {
-          throw new Panic(`${nameOf(expression.symbol)} has no value in this compiled program.`, expression.position);
-        }
-        return value;
+        return this.constant(expression.symbol, expression.position);
       }
       case 'secret': {
         const value = this.secrets.get(expression.symbol);

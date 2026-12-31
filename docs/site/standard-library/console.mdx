@@ -4,12 +4,12 @@ description: "Log messages for people to read."
 ---
 
 ```text wrap
-error(message: TEXT, data?: {UNKNOWN}): VOID
-warn(message: TEXT, data?: {UNKNOWN}): VOID
-info(message: TEXT, data?: {UNKNOWN}): VOID
-debug(message: TEXT, data?: {UNKNOWN}): VOID
-trace(message: TEXT, data?: {UNKNOWN}): VOID
-log(level?: LogLevel := LogLevel.Info, message: TEXT, data?: {UNKNOWN}): VOID
+error(message: TEXT, data?: readonly {UNKNOWN}): VOID
+warn(message: TEXT, data?: readonly {UNKNOWN}): VOID
+info(message: TEXT, data?: readonly {UNKNOWN}): VOID
+debug(message: TEXT, data?: readonly {UNKNOWN}): VOID
+trace(message: TEXT, data?: readonly {UNKNOWN}): VOID
+log(level?: LogLevel := LogLevel.Info, message: TEXT, data?: readonly {UNKNOWN}): VOID
 ```
 
 Each action writes one line to standard error: the level, the message and any data. That keeps logs apart from your program's output.

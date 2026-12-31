@@ -1,12 +1,14 @@
 import { createHash } from 'node:crypto';
 import { dirname, relative, resolve, sep } from 'node:path';
 import {
+  baseOf,
   COMPILED_FORMAT,
   parse,
   type ActionDeclaration,
   type BaseValue,
   type CompiledAction,
   type CompiledCondition,
+  type CompiledConstant,
   type CompiledEntity,
   type CompiledExpression,
   type CompiledField,
@@ -19,6 +21,7 @@ import {
   type CompiledTrigger,
   type CompiledTypeRef,
   type Condition,
+  type ConstDeclaration,
   type Endpoint,
   type EntityDeclaration,
   type Expression,
@@ -92,10 +95,17 @@ class Compiler {
   /** The module whose code is being compiled. */
   private module!: Module;
 
+  /** The constant that each object and collection in a constant belongs to, and the names of the members that lead to it. */
+  private readonly owners = new Map<Value, { constant: ConstDeclaration; path: string[] }>();
+
   constructor(checked: CheckedProgram) {
     this.checked = checked;
     this.root = rootOf(checked);
-    this.values = new ConstantValues(checked.references, (symbol) => this.symbolId(symbol));
+    this.values = new ConstantValues(
+      checked.references,
+      (symbol) => this.symbolId(symbol),
+      (constant, value) => this.constantValue(constant, value),
+    );
   }
 
   // ----- Names -----
@@ -179,8 +189,7 @@ continue;
           case 'const': {
             const result = this.values.of(declaration);
             if (result.kind === 'value') {
-              const type = declaration.valueType === undefined ? undefined : this.checkedType(declaration.valueType);
-              program.constants[this.idOfDeclaration(declaration.name)] = type === undefined ? result.value : this.convertValue(result.value, type);
+              program.constants[this.idOfDeclaration(declaration.name)] = this.compiledConstant(result.value, declaration);
             }
             break;
           }
@@ -337,10 +346,11 @@ return { kind: 'named', symbol: this.symbolId(type.symbol) };
   /** A literal's value, as an enum member's value or an inline enum's. */
   private base(value: Expression): BaseValue {
     const result = this.values.value(value);
-    if (result === undefined || result.kind === 'enum' || result.kind === 'object') {
+    const base = result === undefined || result.kind === 'enum' ? undefined : baseOf(result);
+    if (base === undefined) {
       throw new Error(`The compiler couldn't work out a value at ${this.where(value.position)}.`);
     }
-    return result;
+    return base;
   }
 
   private text(value: Expression): string {
@@ -647,44 +657,116 @@ return undefined;
 
   /**
    * A constant value, given where `type` is expected: a base value given for an enum becomes the
-   * enum's member, and an object given for a model becomes an object of the model, with its
-   * defaults filled in where the compiler can work them out.
+   * enum's member, an object given for a map becomes a map, and one given for a model becomes an
+   * object of the model, with its defaults filled in where the compiler can work them out. A value
+   * that is already what is expected is given back itself, since it may be another constant's
+   * (docs/adr/0054-read-only-values.md#constants).
    */
   private convertValue(value: Value, type: Type): Value {
-    if (type.kind === 'enum' && type.symbol !== undefined && value.kind !== 'enum' && value.kind !== 'object') {
-      return { kind: 'enum', enum: this.symbolId(type.symbol), value };
+    switch (type.kind) {
+      case 'optional':
+        return this.convertValue(value, type.inner);
+      case 'enum':
+        return type.symbol === undefined || value.kind === 'enum' || baseOf(value) === undefined
+          ? value
+          : { kind: 'enum', enum: this.symbolId(type.symbol), value: value as BaseValue };
+      case 'array':
+      case 'set': {
+        if (value.kind !== type.kind) {
+          return value;
+        }
+        const elements = value.elements.map((element) => this.convertValue(element, type.element));
+        return elements.every((element, index) => element === value.elements[index]) ? value : { kind: type.kind, elements };
+      }
+      case 'map': {
+        if (value.kind !== 'map' && value.kind !== 'object') {
+          return value;
+        }
+        const members = value.members.map(([name, member]): [string, Value] => [name, this.convertValue(member, type.value)]);
+        return value.kind === 'map' && members.every(([, member], index) => member === value.members[index]?.[1]) ? value : { kind: 'map', members };
+      }
+      case 'model':
+        return value.kind === 'object' && value.model !== this.symbolId(type.symbol) ? this.modelValue(value, type) : value;
+      default:
+        return value;
     }
-    if (type.kind === 'model' && value.kind === 'object') {
-      const declaration = type.declaration;
-      const given = new Map(value.members);
-      const known = new Map<Identifier, Value>();
-      const members: [string, Value][] = [];
-      for (const field of declaration.fields) {
-        const member = given.get(field.name.value);
-        if (member !== undefined) {
-known.set(field.name, this.convertValue(member, this.checkedType(field.valueType)));
-}
+  }
+
+  private modelValue(value: ObjectInstance, { symbol, declaration }: Extract<Type, { kind: 'model' }>): ObjectInstance {
+    const given = new Map(value.members);
+    const known = new Map<Identifier, Value>();
+    for (const field of declaration.fields) {
+      const member = given.get(field.name.value);
+      if (member !== undefined) {
+        known.set(field.name, this.convertValue(member, this.checkedType(field.valueType)));
       }
-      for (const index of this.defaultOrder(declaration.fields, 'field')) {
-        const field = declaration.fields[index];
-        if (field?.defaultValue === undefined || given.has(field.name.value)) {
-continue;
-}
-        const defaulted = this.values.value(field.defaultValue, this.checked.locals, known);
-        if (defaulted !== undefined) {
-known.set(field.name, defaulted);
-}
-      }
-      for (const field of declaration.fields) {
-        const member = known.get(field.name);
-        if (member !== undefined) {
-members.push([field.name.value, member]);
-}
-      }
-      const object: ObjectInstance = { kind: 'object', model: this.symbolId(type.symbol), members };
-      return object;
     }
-    return value;
+    for (const index of this.defaultOrder(declaration.fields, 'field')) {
+      const field = declaration.fields[index];
+      if (field?.defaultValue === undefined || given.has(field.name.value)) {
+        continue;
+      }
+      const defaulted = this.values.value(field.defaultValue, this.checked.locals, known);
+      if (defaulted !== undefined) {
+        known.set(field.name, this.convertValue(defaulted, this.checkedType(field.valueType)));
+      }
+    }
+    const members: [string, Value][] = [];
+    for (const field of declaration.fields) {
+      const member = known.get(field.name);
+      if (member !== undefined) {
+        members.push([field.name.value, member]);
+      }
+    }
+    return { kind: 'object', model: this.symbolId(symbol), members };
+  }
+
+  /** A constant's value, with the type it declares. The first constant to hold an object or a collection owns it. */
+  private constantValue(constant: ConstDeclaration, value: Value): Value {
+    const converted = constant.valueType === undefined ? value : this.convertValue(value, this.checkedType(constant.valueType));
+    const own = (held: Value, path: string[]): void => {
+      if (baseOf(held) !== undefined || this.owners.has(held)) {
+        return;
+      }
+      this.owners.set(held, { constant, path });
+      // A constant expression can only read an object's members, so nothing else inside can be shared.
+      if (held.kind === 'object') {
+        for (const [name, member] of held.members) {
+          own(member, [...path, name]);
+        }
+      }
+    };
+    own(converted, []);
+    return converted;
+  }
+
+  /** A constant's value, as the program holds it, with what belongs to another constant left to that one. */
+  private compiledConstant(value: Value, constant: ConstDeclaration): CompiledConstant {
+    const owner = this.owners.get(value);
+    if (owner !== undefined && owner.constant !== constant) {
+      return { kind: 'constant', symbol: this.idOfConstant(owner.constant), path: owner.path };
+    }
+    const members = (held: [string, Value][]): [string, CompiledConstant][] =>
+      held.map(([name, member]) => [name, this.compiledConstant(member, constant)]);
+    switch (value.kind) {
+      case 'array':
+      case 'set':
+        return { kind: value.kind, elements: value.elements.map((element) => this.compiledConstant(element, constant)) };
+      case 'map':
+      case 'object':
+        return { ...value, members: members(value.members) };
+      default:
+        return value;
+    }
+  }
+
+  private idOfConstant(constant: ConstDeclaration): string {
+    for (const module of this.checked.modules.values()) {
+      if (module.program?.children.includes(constant) === true) {
+        return `${this.moduleId(module.path)}#${constant.name.value}`;
+      }
+    }
+    throw new Error(`The compiler couldn't find the constant ${constant.name.value}.`);
   }
 
   // ----- Code -----
@@ -839,8 +921,9 @@ return node;
     // A value of an enum's value type, given for the enum (docs/adr/0013-enums.md).
     if (target.kind === 'enum' && from.kind === 'base') {
       const enumType = this.fromType(target);
-      if (node.type === 'value' && node.value.kind !== 'enum' && node.value.kind !== 'object') {
-        return enumType.kind === 'named' ? { type: 'value', value: { kind: 'enum', enum: enumType.symbol, value: node.value }, position } : node;
+      const base = node.type === 'value' && node.value.kind !== 'enum' ? baseOf(node.value) : undefined;
+      if (base !== undefined) {
+        return enumType.kind === 'named' ? { type: 'value', value: { kind: 'enum', enum: enumType.symbol, value: base }, position } : node;
       }
       return { type: 'toEnum', enum: enumType, value: node, position };
     }

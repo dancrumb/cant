@@ -34,6 +34,21 @@ const HEADER = [
   'action AnyRead(value: readonly UNKNOWN): VOID',
   '    body',
   '        return',
+  'action Rows(rows: [readonly [TEXT]]): VOID',
+  '    body',
+  '        return',
+  'action ReadRows(rows: readonly [readonly [TEXT]]): VOID',
+  '    body',
+  '        return',
+  'action Deep(deep: [[readonly [TEXT]]]): VOID',
+  '    body',
+  '        return',
+  'action Mapped(map: {readonly [TEXT]}): VOID',
+  '    body',
+  '        return',
+  'action Unknowns(values: [readonly UNKNOWN]): VOID',
+  '    body',
+  '        return',
 ];
 
 /** Check an action with these parameters and body, and list its problems as `code line: message`, counting lines from the body's first. */
@@ -200,4 +215,41 @@ test('only applies to types with something inside to change', () => {
   ]);
   assert.deepEqual(codes('a: readonly [readonly TEXT]', ['return']), ['misplaced-readonly -1']);
   assert.deepEqual(codes('a: readonly {TEXT}, b: SET(readonly [TEXT]), c?: readonly Team, d: readonly UNKNOWN', ['return']), []);
+});
+
+test('reports a collection that something readonly could be put in, though something else holds it', () => {
+  const values = 'names: [TEXT], fixed: readonly [TEXT], rows: [[TEXT]], byName: {[TEXT]}, teams: [Team]';
+  assert.deepEqual(messages(values, ['held := rows', 'Rows(rows)']), [
+    'type-mismatch 2: The argument for rows must be [readonly [TEXT]], but this is [[TEXT]]. Something `readonly` could be put in it, and then changed by whatever else holds it. Pass a copy, which `Collections::copy` gives.',
+  ]);
+  // A name given one, whatever it is inside, and one read out of another.
+  assert.deepEqual(codes(values, ['mine := [names]', 'Rows(rows := mine)']), ['type-mismatch 2']);
+  assert.deepEqual(codes(values, ['Deep(deep := [rows])']), ['type-mismatch 1']);
+  assert.deepEqual(codes(values, ['Mapped(map := byName)']), ['type-mismatch 1']);
+  assert.deepEqual(codes(values, ['for row in [[names]]', '    Rows(rows := row)']), ['type-mismatch 2']);
+  assert.deepEqual(codes(values, ['Rows(rows := Collections::values(map := byName))']), ['type-mismatch 1']);
+  assert.deepEqual(codes(values, ['Unknowns(values := rows)']), ['type-mismatch 1']);
+  assert.deepEqual(codes(values, ['return rows'], '[readonly [TEXT]]'), ['type-mismatch 1']);
+  // The first element is written in place, but the second isn't.
+  assert.deepEqual(codes(values, ['Deep(deep := [[names], rows])']), ['type-mismatch 1']);
+});
+
+test('lets a collection written in place, a copy, or a readonly one hold what is readonly', () => {
+  assert.deepEqual(
+    codes('names: [TEXT], fixed: readonly [TEXT], rows: [[TEXT]], byName: {[TEXT]}', [
+      'Rows(rows := [names])',
+      'Rows(rows := [names, fixed])',
+      'Rows(rows := [])',
+      'Deep(deep := [[names], [fixed]])',
+      'Mapped(map := { a := names })',
+      'Rows(rows := Collections::copy(rows))',
+      'Unknowns(values := [names, fixed])',
+      'ReadRows(rows)',
+      'both := [rows, [fixed]]',
+      'both2 := [rows] == [[fixed]]',
+      'mine := [fixed]',
+      'Rows(rows := mine)',
+    ]),
+    [],
+  );
 });

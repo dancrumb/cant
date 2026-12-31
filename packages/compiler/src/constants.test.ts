@@ -24,7 +24,7 @@ test('requires constant expressions for constants and source parameters', () => 
       'const status := Status.Open',
       'const retries := { attempts := 3, delay := DURATION("PT1S") }',
       'const attempts := retries.attempts * 2',
-      'const list := [1, 2]',
+      'const list := [1, Make()]',
       'const called := Make()',
       'action Make(): NUMBER',
       '    native "./make.js"',
@@ -38,7 +38,7 @@ test('requires constant expressions for constants and source parameters', () => 
       '    endpoint GET /run',
       '    statusCode Make()',
     ),
-    ['not-constant 8:15', 'not-constant 9:17', 'not-constant 17:19', 'not-constant 20:16'],
+    ['not-constant 8:19', 'not-constant 9:17', 'not-constant 17:19', 'not-constant 20:16'],
   );
 });
 
@@ -200,5 +200,110 @@ test('finds zero divisors through constants, locals and durations', () => {
       '        c := d / DURATION("PT0S")',
     ),
     ['division-by-zero 5:18', 'division-by-zero 6:18', 'division-by-zero 7:18'],
+  );
+});
+
+const ENUMS = ['enum Status', '    open', '    closed', 'model Team', '    name: TEXT', '    status: Status', '    tags?: SET(TEXT)'];
+
+test('lets constants hold collections, and converts what is in them to the enums they declare', () => {
+  assert.deepEqual(
+    problems(
+      ...ENUMS,
+      'const regions := ["eu", "us"]',
+      'const limits: {NUMBER} := { eu := 100, us := 250 }',
+      'const statuses: SET(Status) := SET("open", "closed", Status.open)',
+      'const byRegion: {[Status]} := { eu := ["open"], us := [] }',
+      'const teams: [Team] := [{ name := "Core", status := "open", tags := SET("a") }]',
+      'const everything := { regions := regions, limits := limits }',
+      'const known := "eu" in regions',
+      'const written := "in ${regions}"',
+    ),
+    [],
+  );
+  assert.deepEqual(
+    problems(
+      ...ENUMS,
+      'const shut := "shut"',
+      'const statuses: SET(Status) := SET("open", "shut")',
+      'const byRegion: {[Status]} := { eu := [shut] }',
+      'const teams: [Team] := [{ name := "Core", status := "shut" }]',
+      'const status: Status := shut',
+      'const named: [Team] := [{ name := "Core" }]',
+    ),
+    ['type-mismatch 9:44', 'type-mismatch 10:40', 'type-mismatch 11:53', 'type-mismatch 12:25', 'type-mismatch 13:25'],
+  );
+});
+
+test("reports a constant expression that reads from a collection, which may not hold what it asks for", () => {
+  assert.deepEqual(
+    problems(
+      'const regions := ["eu"]',
+      'const limits: {NUMBER} := { eu := 100 }',
+      'const first := regions[0]',
+      'const eu := limits.eu',
+      'const us := limits.us orElse 5',
+      'const none := isEmpty limits.us',
+    ),
+    ['not-constant 3:16', 'not-constant 4:13', 'not-constant 5:13', 'not-constant 6:15'],
+  );
+});
+
+test('makes every constant that holds an object or a collection readonly, whatever type it declares', () => {
+  assert.deepEqual(
+    problems(
+      'import cant::Collections',
+      'model Policy',
+      '    attempts: NUMBER',
+      'const regions: [TEXT] := ["eu"]',
+      'const policy: Policy := { attempts := 3 }',
+      'const holder := { regions := regions }',
+      'action Change(regions: [TEXT]): VOID',
+      '    body',
+      '        return',
+      'action Read(regions: readonly [TEXT], policy: readonly Policy): VOID',
+      '    body',
+      '        return',
+      'action Run(n: NUMBER): VOID',
+      '    body',
+      '        regions[0] := "us"',
+      '        policy.attempts := 4',
+      '        holder.regions[0] := "us"',
+      '        Change(regions)',
+      '        Change(regions := Collections::copy(regions))',
+      '        Read(regions, policy)',
+      '        whole := n / policy.attempts',
+      '        mine := { count := 2 }',
+      '        half := n / mine.count',
+    ),
+    ['read-only-value 15:9', 'read-only-value 16:9', 'read-only-value 17:9', 'type-mismatch 18:16', 'unhandled-result 23:9'],
+  );
+});
+
+test('lets source parameters hold collections, which must fit what they are for', () => {
+  const testCase = (...parameters: string[]): string[] => [
+    ...ENUMS,
+    'entity Group',
+    '    subject',
+    '    identity name',
+    '    models',
+    '        Team',
+    'secretsStore Vault from "./vault.js"',
+    'secret TEAM: Team from Vault',
+    'const tags := SET("a")',
+    'const shared := { TEAM := { name := "Core", status := Status.open, tags := tags } }',
+    'action Run(): VOID',
+    '    body',
+    '        return',
+    'trigger Run on TestCase',
+    '    parameters',
+    '        name := "runs"',
+    ...parameters.map((parameter) => `        ${parameter}`),
+  ];
+  const team = (status: string): string => `{ name := "Core", status := "${status}", tags := tags }`;
+  assert.deepEqual(problems(...testCase(`secrets := { TEAM := ${team('open')} }`, `subject := { @entity := Group, ${team('open').slice(2)}`)), []);
+  assert.deepEqual(problems(...testCase('secrets := shared')), []);
+  assert.deepEqual(
+    problems(...testCase(`secrets := { TEAM := ${team('shut')} }`, `subject := { @entity := Group, ${team('shut').slice(2)}`)).map((problem) => problem.split(' ')[0]),
+    ['type-mismatch', 'type-mismatch'],
   );
 });

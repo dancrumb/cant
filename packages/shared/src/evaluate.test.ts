@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import type { ConstDeclaration, EnumDeclaration } from './ast.ts';
 import { evaluate, type Evaluation, type EvaluationScope } from './evaluate.ts';
 import { parse } from './parse.ts';
-import { toText } from './values.ts';
+import { baseOf, toText } from './values.ts';
 
 /**
  * Evaluate the last constant in a program, with its earlier constants and enums in scope, and
@@ -38,10 +38,11 @@ return undefined;
 }
       const result: Evaluation =
         found.value === undefined ? { kind: 'value', value: { kind: 'text', value: found.name.value } } : evaluate(found.value, scope);
-      if (result.kind !== 'value' || result.value.kind === 'enum' || result.value.kind === 'object') {
+      const base = result.kind === 'value' ? baseOf(result.value) : undefined;
+      if (base === undefined) {
 return undefined;
 }
-      return { kind: 'enum', enum: `main#${declaration.name.value}`, value: result.value };
+      return { kind: 'enum', enum: `main#${declaration.name.value}`, value: base };
     },
   };
   const last = [...constants.values()].at(-1);
@@ -119,9 +120,20 @@ test('builds text from constants, enums and objects', () => {
 
 test('stops at what is not a constant expression', () => {
   assert.equal(value('Find() + 1'), 'not constant 12');
-  assert.equal(value('[1, 2]'), 'not constant 12');
+  assert.equal(value('[1, Find()]'), 'not constant 16');
   assert.equal(value('missing + 1'), 'not constant 12');
   assert.equal(value('@now'), 'not constant 12');
   // `and` doesn't evaluate its right-hand side once its left decides the result.
   assert.equal(value('false and Find()'), 'boolean false');
+});
+
+test('evaluates collections, whose elements are constant', () => {
+  assert.equal(value('[1, 2 * 3]'), 'array 1, 6');
+  assert.equal(value('SET("a", "b", "a")'), 'set a, b');
+  assert.equal(value('"a" in list', 'const list := ["a"]'), 'boolean true');
+  assert.equal(value('"b" in { a := 1 }'), 'boolean false');
+  assert.equal(value('list == list', 'const list := ["a"]'), 'boolean false');
+  assert.equal(value('"${{ list := [1], name := "x" }}"'), 'text list: collection, name: x');
+  // What it asks for might not be there.
+  assert.equal(value('[1][0]'), 'not constant 12');
 });

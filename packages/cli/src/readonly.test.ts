@@ -87,3 +87,34 @@ test('gives a new entity a copy of what it is given', () => {
     'a; a, two',
   );
 });
+
+test('shares one value between every use of a constant, wherever it is held', () => {
+  assert.equal(
+    output([
+      'import cant::Collections',
+      'import cant::IO',
+      'enum Status',
+      '    open',
+      'model Team',
+      '    name: TEXT',
+      '    status: Status',
+      '    tags?: SET(TEXT) := SET("new")',
+      'const regions := ["eu", "us"]',
+      'const limits: {NUMBER} := { eu := 100, us := 250 }',
+      'const statuses: SET(Status) := SET("open", Status.open)',
+      'const teams: [Team] := [{ name := "Core", status := "open" }]',
+      'const settings := { regions := regions, limits := limits }',
+      'action Main(): VOID',
+      '    body',
+      '        IO::write("${regions == regions} ${settings.regions == regions} ${settings == settings};")',
+      '        IO::write("${regions}; ${limits}; ${limits.us orElse 0}; ${Collections::length(coll := statuses)};")',
+      '        for team in teams',
+      '            IO::write("${team.name} ${team.status} ${team.tags} ${team.status == Status.open};")',
+      '        mine := Collections::copy(statuses)',
+      '        Collections::remove(set := mine, value := Status.open)',
+      '        IO::write("${Collections::length(coll := mine)} ${Collections::length(coll := statuses)} ${mine == statuses}")',
+      'trigger Main on Start',
+    ]),
+    'true true true;eu, us; eu: 100, us: 250; 250; 1;Core open new true;0 1 false',
+  );
+});

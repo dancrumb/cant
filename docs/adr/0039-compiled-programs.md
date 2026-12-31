@@ -17,7 +17,7 @@ The interpreter needs most of what the compiler works out. If it read Cant sourc
 Earlier ADRs also settle parts of what the interpreter is given:
 
 - Code that understands the language lives in `@dancrumb/cant-shared`, and the compiler and interpreter depend on it, not on each other ([ADR 0002](0002-share-language-code-in-cant-shared.md)).
-- A constant's value is a constant expression, known at compile time, so nothing has to run, or can fail, when the program starts ([ADR 0034](0034-top-level-constants.md)). Each use of a constant object gives a new object.
+- A constant's value is a constant expression, known at compile time, so nothing has to run, or can fail, when the program starts ([ADR 0034](0034-top-level-constants.md)). Every use of a constant gives the same value ([ADR 0054](0054-read-only-values.md)).
 - Triggers in an imported module never take effect ([ADR 0006](0006-imports.md)). Test cases only fire when the interpreter runs a program's tests ([ADR 0037](0037-test-case-trigger-source.md)).
 - The interpreter loads every native action's module before any trigger runs, and checks values that cross the boundary against their declarations ([ADR 0036](0036-native-modules.md)), so it needs each native action's module and its types.
 
@@ -40,7 +40,7 @@ Its TypeScript types are declared in `@dancrumb/cant-shared` ([ADR 0002](0002-sh
 ```ts
 interface CompiledProgram {
   /** The version of this structure. */
-  format: 6;
+  format: 7;
   /** Identifies this build, so that its source map can be matched with it. */
   build: string;
   /** The entry module. */
@@ -48,7 +48,7 @@ interface CompiledProgram {
   /** Every declaration in every module the program uses, by its symbol. */
   types: Record<SymbolId, TypeDeclaration>;      // enums, models, entities and errors
   actions: Record<SymbolId, ActionDeclaration>;
-  constants: Record<SymbolId, Value>;
+  constants: Record<SymbolId, Constant>;
   /** Each secret's name, type and store, but never its value (docs/adr/0049-secrets.md). */
   secrets: Record<SymbolId, CompiledSecret>;
   /** The data stores that entities have an affinity with (docs/adr/0050-data-stores.md). */
@@ -221,7 +221,9 @@ The compiler works out each constant's value, since it is a constant expression 
 type Value =
   | BaseValue
   | { kind: "enum"; enum: SymbolId; value: BaseValue }      // the member's value
-  | { kind: "object"; model?: SymbolId; members: [string, Value][] };  // in order
+  | { kind: "object"; model?: SymbolId; members: [string, Value][] }  // in order
+  | { kind: "map"; members: [string, Value][] }
+  | { kind: "array" | "set"; elements: Value[] };
 
 type BaseValue =
   | { kind: "text"; value: string }
@@ -231,7 +233,7 @@ type BaseValue =
   | { kind: "duration"; value: number };  // a whole number of milliseconds
 ```
 
-A use of a constant in an action refers to its symbol, and every use of it gives the same value, which is `readonly` ([ADR 0054](0054-read-only-values.md)).
+A use of a constant in an action refers to its symbol, and every use of it gives the same value, which is `readonly` ([ADR 0054](0054-read-only-values.md)). A `Constant` is a `Value`, except that an object or a collection in it that belongs to another constant is `{ kind: "constant"; symbol: SymbolId; path: string[] }`. It names that constant, and the members that lead to the value, so that it is still the same one once the program has been written as JSON.
 
 Trigger source parameters are constant expressions too ([ADR 0025](0025-trigger-sources.md)), so they are also held as their values.
 
@@ -241,7 +243,7 @@ Expressions are evaluated by one **evaluator**, in `@dancrumb/cant-shared` ([ADR
 
 - **Names.** The evaluator doesn't resolve names. Whoever calls it gives it a scope, which says what a name's value is and what an enum member is: the compiler's scope uses its symbol tables, and the interpreter's uses the compiled program.
 - **What it gives.** Evaluating an expression gives a value, a built-in error that it raises, such as `DivisionByZero`, a panic ([ADR 0023](0023-error-handling.md)), or the part of the expression that isn't constant.
-- **Constant expressions first.** For now, the evaluator handles constant expressions: literals, strings, enum members, constants, objects and the operators on them. It grows to cover the rest of the language as the interpreter is built.
+- **Constant expressions first.** For now, the evaluator handles constant expressions: literals, strings, enum members, constants, objects, collections and the operators on them. It grows to cover the rest of the language as the interpreter is built.
 - **At compile time.** A constant expression whose evaluation panics, such as a `DATE_TIME` outside the range it can hold, or a number too large to hold, is a compile-time error, since nothing can fail when the program starts ([ADR 0034](0034-top-level-constants.md)).
 
 #### Actions
@@ -292,7 +294,7 @@ Alongside a compiled program, the compiler produces a **source map**, which hold
 
 ```ts
 interface SourceMap {
-  format: 6;
+  format: 7;
   /** The build of the compiled program this source map belongs to. */
   build: string;
   /** Each module's source, by its module ID. */
