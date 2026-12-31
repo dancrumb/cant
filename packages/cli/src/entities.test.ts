@@ -425,3 +425,14 @@ test('stores and loads collections inside objects', async () => {
   assert.equal(written, 'product: Pen, labels: collection;blue;new;');
   assert.deepEqual(stored(store, 'Order'), { 1: { lines: [{ product: 'Pen', labels: ['blue', 'new'] }], counts: new Map([['pens', 3]]) }, 2: { lines: [], counts: new Map() } });
 });
+
+test("reads an entity's @id", async () => {
+  const { written } = await runs([
+    'ada := create User(email := "ada@x", name := "Ada")',
+    'task := create Task(owner := ada, title := "Write")',
+    'Say("${ada.@id} ${task.owner.@id} ${task.@id == "2"} ${ada.@id == "${ada}"}")',
+    'found := single Task',
+    'Say(found.owner.@id)',
+  ]);
+  assert.equal(written, '1 1 true true;1;');
+});

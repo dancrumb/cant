@@ -156,6 +156,42 @@ test('checks offset and size, and that a page is only read', () => {
   );
 });
 
+test("reads an entity's @id as TEXT, and nothing else's", () => {
+  assert.deepEqual(
+    inBody(
+      ALL,
+      'id := "x"',
+      'same := user.@id == task.owner.@id and user.@id == id',
+      'found := pageOf User where fullName == user.@id size 1',
+      'if @subject is User',
+      '    mine := @subject.@id',
+      'a := user.@id + 1',
+      'b := maybe.@id',
+      'c := email.@id',
+      'd := found.@id',
+      'e := { name := "a" }.@id',
+      'f := @subject.@id',
+      'g := user.@entity',
+      'h := @id',
+      'user.@id := "x"',
+      'delete user.@id',
+    ),
+    [
+      // A bare `@id` is reported with the names, before types are checked.
+      'misplaced-built-in 13:6',
+      'type-mismatch 6:6',
+      'unchecked-optional 7:6',
+      'misplaced-built-in 8:12',
+      'misplaced-built-in 9:12',
+      'misplaced-built-in 10:22',
+      'unknown-field 11:15',
+      'misplaced-built-in 12:11',
+      'read-only-id 14:6',
+      'read-only-id 15:13',
+    ],
+  );
+});
+
 test('checks what create is given', () => {
   assert.deepEqual(
     inBody(

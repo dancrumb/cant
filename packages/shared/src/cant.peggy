@@ -891,9 +891,15 @@ Suffix
       return { suffix, position: toPosition(location()) };
     }
 
-// A member's name can be a keyword, as in `request.body`.
+// A member's name can be a keyword, as in `request.body`. It can also be a built-in name, as in
+// `user.@id`; that `@id` is the only one is left to later passes (docs/adr/0024-built-in-values.md).
 MemberSuffix
-  = "." _ property:MemberName { return { kind: 'member', property }; }
+  = "." _ property:(MemberName / BuiltInMemberName) { return { kind: 'member', property }; }
+
+BuiltInMemberName
+  = value:$("@" [A-Za-z_] IdentifierPart*) {
+      return u('identifier', { value, position: toPosition(location()) });
+    }
 
 CallSuffix
   = "(" _ args:ArgumentList? _ ")" { return { kind: 'call', arguments: args ?? [] }; }

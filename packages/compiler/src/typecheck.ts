@@ -1163,7 +1163,7 @@ class TypeChecker {
     }
     // A member or element: the value must fit what it holds, and can't be an unchecked optional.
     const slot = this.value(target, facts).type;
-    this.rejectPage(target);
+    this.rejectReadOnly(target);
     const expected = slot.kind === "optional" ? slot.inner : slot;
     this.expectValue(value, expected, facts, "The value", false);
     this.statementErrors(target, facts, ignored, "assign");
@@ -1173,12 +1173,12 @@ class TypeChecker {
   private delete(target: Expression, facts: Facts, ignored: boolean): void {
     if (target.type !== "member") {
       this.value(target, facts);
-      this.rejectPage(target);
+      this.rejectReadOnly(target);
       this.statementErrors(target, facts, ignored, "delete");
       return;
     }
     const object = this.value(target.object, facts).type;
-    if (this.rejectPage(target)) {
+    if (this.rejectReadOnly(target)) {
       return;
     }
     const field = this.memberOf(
@@ -1219,8 +1219,22 @@ class TypeChecker {
     this.statementErrors(target, facts, ignored, "delete");
   }
 
-  /** A page is only made by `pageOf`, so its fields can't be changed (docs/adr/0051-storing-and-finding-entities.md). */
-  private rejectPage(target: Expression): boolean {
+  /**
+   * Report a change to something that a program can only read: a page's field, since a page is only
+   * made by `pageOf` (docs/adr/0051-storing-and-finding-entities.md), or an entity's `@id`, which its
+   * data store gives it (docs/adr/0024-built-in-values.md).
+   */
+  private rejectReadOnly(target: Expression): boolean {
+    if (target.type === "member" && target.property.value === "@id") {
+      this.report(
+        error(
+          "read-only-id",
+          "An entity's @id can't be changed. Its data store chooses it.",
+          target.property.position,
+        ),
+      );
+      return true;
+    }
     if (
       target.type !== "member" ||
       this.usedType(target.object)?.kind !== "page"
@@ -2683,6 +2697,37 @@ class TypeChecker {
       );
       return UNCHECKED;
     };
+    // `@id` is the only built-in value that is read as a member, and only of an entity (docs/adr/0024-built-in-values.md).
+    if (name.startsWith("@")) {
+      if (name !== "@id") {
+        this.report(
+          error(
+            "misplaced-built-in",
+            `${name} can't be read as a member. Only an entity's @id can.`,
+            property.position,
+          ),
+        );
+        return UNCHECKED;
+      }
+      if (object.kind === "entity") {
+        return TEXT;
+      }
+      // The rest are reported below, as they are for any other member.
+      if (
+        !["unchecked", "optional", "unknown", "secret", "subject"].includes(
+          object.kind,
+        )
+      ) {
+        this.report(
+          error(
+            "misplaced-built-in",
+            `${capitalise(describe(object))} has no @id. Only an entity has one.`,
+            property.position,
+          ),
+        );
+        return UNCHECKED;
+      }
+    }
     switch (object.kind) {
       case "unchecked":
         return UNCHECKED;

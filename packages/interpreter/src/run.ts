@@ -988,6 +988,10 @@ class Interpreter {
         }
         break;
       case 'entity':
+        // It always has one, so reading it loads nothing (docs/adr/0029-accessing-facets.md).
+        if (name === '@id') {
+          return { kind: 'text', value: value.id };
+        }
         // `@subject`'s own fields, before it is narrowed (docs/adr/0010-security.md#the-type-of-subject).
         if (value === this.subject && (name === 'entityName' || name === 'identityFields')) {
           const { entity } = entityOf(this.program, value.entity);

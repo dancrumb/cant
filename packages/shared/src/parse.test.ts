@@ -605,6 +605,8 @@ test('parses members, indexes and calls on any value', () => {
 
 test('parses built-in values', () => {
   assert.deepEqual(parseExpression('@message.user'), member(builtIn('message'), 'user'));
+  assert.deepEqual(parseExpression('user.@id'), member(identifier('user'), '@id'));
+  assert.throws(() => parseExpression('user.@ id'));
 });
 
 test('parses security predicates', () => {

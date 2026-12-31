@@ -48,6 +48,8 @@ To do: Write docs
 - `identity` lists the fields that no two entities can share. You can leave it out.
 - `models` names the model that gives the entity its fields, and `expose` lists the ones your program can read. `@all` is every field.
 
+The store also gives every entity an identifier of its own, which you can read as `task.@id`. It's a `TEXT`, and you can't change it.
+
 ## Find entities
 
 `pageOf` finds some of the entities that match. `size` is the most you want, and `offset` is how many to skip:

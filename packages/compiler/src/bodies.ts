@@ -67,7 +67,7 @@ const WHERE: Record<string, string> = {
   defined: 'only after `@subject is`',
   all: 'only in an entity\'s `expose` and `hide` blocks, and in `raises @all`',
   entity: "only as a member name in a test case's `subject`",
-  id: 'nowhere: it cannot be read in Cant code',
+  id: 'only as a member of an entity, as in `user.@id`',
 };
 
 /** The parameters of the `TestCase` source (docs/adr/0037-test-case-trigger-source.md, 0026, 0047, 0052). */

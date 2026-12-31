@@ -207,7 +207,7 @@ export interface Argument extends Node {
   value: Expression;
 }
 
-/** `value.name`. The name can be a keyword, as in `request.body`. */
+/** `value.name`. The name can be a keyword, as in `request.body`, or `@id`, an entity's identifier, whose value keeps its `@`. */
 export interface MemberExpression extends Node {
   type: 'member';
   position: Position;
