@@ -235,6 +235,8 @@ Reset(scores := totals)
 // totals[0] is now 0
 ```
 
+A collection can only be used as one whose elements have a wider type, such as a `[TEXT]` as a `[UNKNOWN]`, if nothing can be put in it there, or nothing else holds it ([ADR 0055](0055-collections-of-wider-types.md)).
+
 So an action can change a collection its caller holds, even though it cannot give its parameter a different collection ([ADR 0018](0018-immutable-identifiers.md)). An action that doesn't should make its parameter `readonly`, so that it can also be given a constant ([ADR 0054](0054-read-only-values.md)).
 
 ### Equality

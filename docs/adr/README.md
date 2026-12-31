@@ -64,3 +64,4 @@ Once the major version is released, records are immutable. If a decision changes
 | [0052](0052-running-tests.md) | Running tests | Accepted |
 | [0053](0053-http-requests.md) | HTTP requests | Accepted |
 | [0054](0054-read-only-values.md) | Read-only values and constant collections | Accepted |
+| [0055](0055-collections-of-wider-types.md) | Using collections as wider types | Accepted |

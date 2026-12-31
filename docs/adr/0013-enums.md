@@ -181,7 +181,7 @@ An inline enum suits a set of values used in only one place. A set used in more 
 ## Consequences
 
 - A set of values can be declared once, named, and reused, so changing it means changing one place.
-- Because compatibility depends on values rather than names, an enum that is a subset of another, such as a narrower set of statuses, can be used wherever the wider one is expected without any conversion. The cost is that two unrelated enums that happen to share values, such as invoice and quote statuses, can be mixed up without an error.
+- Because compatibility depends on values rather than names, an enum that is a subset of another, such as a narrower set of statuses, can be used wherever the wider one is expected without any conversion. A collection of them can too, if it is `readonly` there, written in place or a copy ([ADR 0055](0055-collections-of-wider-types.md)). The cost is that two unrelated enums that happen to share values, such as invoice and quote statuses, can be mixed up without an error.
 - Adding a value to an enum can make it stop being compatible with enums it used to fit into, so the change can break code far from the declaration.
 - At runtime, enum values are plain values of their value type, such as strings or numbers, so they need no special representation and can be stored, compared and sent like any other value.
 - Enums can hold numbers and booleans as well as text, so codes and levels such as priorities can be enums. Because each enum is homogeneous, an enum value always has one known value type.

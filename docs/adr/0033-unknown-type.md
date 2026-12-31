@@ -50,7 +50,7 @@ How `instanceOf` treats particular types:
 
 - **Enums.** At runtime, an enum value is its member's value ([ADR 0013](0013-enums.md)), so `a instanceOf E` is `true` when `a` is one of the enum's values, and an enum value is an instance of its value type. `"paid" instanceOf InvoiceStatus` and `InvoiceStatus.paid instanceOf TEXT` are both `true`.
 - **Models.** An anonymous model is never `instanceOf` a named model, even when its members match the model's fields ([ADR 0027](0027-object-shapes.md)). Only an object of the named model is.
-- **Empty collections.** An empty collection's element type is `NOTHING` ([ADR 0021](0021-collections.md)), so it is not an instance of a collection type with any other element type: `[] instanceOf [TEXT]` is `false`.
+- **Collections.** A collection is an instance of a collection type when everything in it is an instance of the element type, so an empty one is an instance of any collection type of its kind: `[] instanceOf [TEXT]` is `true`. Narrowing to a collection type gives a `readonly` one, since whoever else holds the collection may have it as another type ([ADR 0055](0055-collections-of-wider-types.md)).
 - **Optionals.** A value is checked against an optional type with `T?`. A `T` is an instance of `T?`, but a `T?` is not an instance of `T`, whether or not it holds a value. So `"Ada" instanceOf TEXT?` is `true`, and an optional `TEXT?` is `instanceOf TEXT?` but not `instanceOf TEXT`. To use the value inside an optional as a `T`, a program checks it with `isEmpty` first ([ADR 0016](0016-handling-optional-values.md)).
 
 ### `UNKNOWN` and other types
@@ -66,7 +66,7 @@ Reading a field of a model by an expression that is not a literal gives an `UNKN
 
 - Cant can express a value whose type is only known at runtime, such as a model's field read by a computed name, and an action can accept a value of any type.
 - Because the compiler cannot check an `UNKNOWN`, a program must test it with `instanceOf` before using it as a specific type. Narrowing makes that test enough, so a checked value can be used directly.
-- `instanceOf` works on every type, so it also lets a program check enum values, optionals and objects at runtime. Its rules follow the rest of the type system: enums by value, named models by name, optionals only against `T?`, and empty collections only against `NOTHING`.
+- `instanceOf` works on every type, so it also lets a program check enum values, optionals and objects at runtime. Its rules follow the rest of the type system: enums by value, named models by name, optionals only against `T?`, and collections by what is in them.
 - Equality works on an `UNKNOWN` without a check, using its actual type, so comparing values of different types gives `false` rather than a compile-time error. Interpolation does not, so an `UNKNOWN` never turns up in text unchecked, and the empty-optional case cannot arise at runtime.
 - A collection of `UNKNOWN`s can hold optional values, including empty ones, which no other collection can.
 - `UNKNOWN` and `instanceOf` become keywords, and the parser needs `instanceOf` with a type on its right-hand side.
