@@ -52,7 +52,11 @@ export interface DataStoreContext extends NativeContext {
  * by name, and gives the store. It throws if it can't, and must not put a parameter's value in the
  * error, whose message is reported.
  */
-export type DataStoreImplementation = (parameters: Record<string, unknown>, context: DataStoreContext) => DataStore | Promise<DataStore>;
+export interface DataStoreImplementation {
+  (parameters: Record<string, unknown>, context: DataStoreContext): DataStore | Promise<DataStore>;
+  /** The dialect of SQL that its database uses, such as `"sqlite"` or `"postgres"`, or `"none"` if it doesn't use SQL. */
+  dialect: string;
+}
 
 /** An entity, as a data store holds it. */
 export interface EntityShape {

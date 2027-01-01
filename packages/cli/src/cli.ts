@@ -2,10 +2,11 @@
 import { mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, relative, resolve } from 'node:path';
 import { checkProgram, compile, fileSystemHost, findManifest, formatDiagnostic, type Diagnostic } from '@dancrumb/cant-compiler';
-import { Panic, run, runTests, type ServeOptions, type TestResult } from '@dancrumb/cant-interpreter';
-import { COMPILED_FORMAT, format, ParseError, type CompiledProgram, type SourceMap } from '@dancrumb/cant-shared';
+import { loadDataStore, Panic, run, runTests, type ServeOptions, type TestResult } from '@dancrumb/cant-interpreter';
+import { COMPILED_FORMAT, format, ParseError, type CompiledProgram, type SourceMap, type SymbolId } from '@dancrumb/cant-shared';
 import { Command, InvalidArgumentError, Option } from 'commander';
 import { openApi } from './openapi.ts';
+import { SQL_DIALECTS, sqlSchema } from './sql.ts';
 
 /**
  * The `cant` command. It checks, builds and formats programs with the compiler, and runs them
@@ -311,8 +312,9 @@ interface GenerateOptions {
  * Generate something from a program, and write it to a file, or to standard output
  * (docs/adr/0057-openapi-documents.md#other-generators). Anything else goes to standard error. If
  * it can't be generated, say why, write nothing, and exit with 1, or 2 if the program can't be read.
+ * `from` throws an `AggregateError` if there is more than one reason.
  */
-const generate = (file: string, { output }: GenerateOptions, from: (program: CompiledProgram) => string): void => {
+const generate = async (file: string, { output }: GenerateOptions, from: (program: CompiledProgram, root: string) => string | Promise<string>): Promise<void> => {
   const path = resolve(file);
   let text: string;
   try {
@@ -325,9 +327,11 @@ const generate = (file: string, { output }: GenerateOptions, from: (program: Com
     if (format !== COMPILED_FORMAT) {
       throw new Error(`this isn't a compiled program in format ${String(COMPILED_FORMAT)}. Build it again with this version of Cant.`);
     }
-    text = from(loaded.program);
+    text = await from(loaded.program, loaded.root);
   } catch (caught) {
-    console.error(`${shown(path)}: error: ${caught instanceof Error ? caught.message : String(caught)}`);
+    for (const problem of caught instanceof AggregateError ? (caught.errors as unknown[]) : [caught]) {
+      console.error(`${shown(path)}: error: ${problem instanceof Error ? problem.message : String(problem)}`);
+    }
     process.exitCode = 1;
     return;
   }
@@ -347,8 +351,8 @@ interface OpenApiOptions extends GenerateOptions {
 }
 
 /** Generate an OpenAPI document that describes a program's `HttpRequest` triggers (docs/adr/0057-openapi-documents.md). */
-const generateOpenApi = (file: string, options: OpenApiOptions): void => {
-  generate(file, options, (program) => {
+const generateOpenApi = async (file: string, options: OpenApiOptions): Promise<void> => {
+  await generate(file, options, (program) => {
     if (!program.triggers.some(({ source }) => source === 'HttpRequest')) {
       throw new Error('this program has no HttpRequest triggers, so there is no API to describe.');
     }
@@ -356,6 +360,62 @@ const generateOpenApi = (file: string, options: OpenApiOptions): void => {
       ...(options.title !== undefined && { title: options.title }),
       ...(options.apiVersion !== undefined && { version: options.apiVersion }),
     });
+  });
+};
+
+interface SqlOptions extends GenerateOptions, RunOptions {
+  store?: string;
+}
+
+/**
+ * The data store to generate a schema for, and the dialect that its implementation says it uses
+ * (docs/adr/0058-sql-schemas.md#choosing-a-store): the one that is named, or the only one that
+ * uses SQL. Implementations are loaded, but not initialized.
+ */
+const chooseStore = async (program: CompiledProgram, root: string, named: string | undefined): Promise<{ symbol: SymbolId; dialect: string }> => {
+  const stores = Object.entries(program.dataStores);
+  if (stores.length === 0) {
+    throw new Error('this program stores no entities, so there are no tables to create.');
+  }
+  // A name that several have is listed with their modules, which tell them apart.
+  const label = ([symbol, { name }]: (typeof stores)[number]): string => (stores.filter(([, other]) => other.name === name).length > 1 ? symbol : name);
+  const list = (some: typeof stores): string => some.map(label).join(', ');
+  const candidates = named === undefined ? stores : stores.filter(([symbol, { name }]) => symbol === named || name === named);
+  if (candidates.length === 0) {
+    throw new Error(`no entity is stored in a data store called ${String(named)}. Those that hold entities are: ${list(stores)}.`);
+  }
+  if (named !== undefined && candidates.length > 1) {
+    throw new Error(`several data stores are called ${named}. Choose one with --store: ${list(candidates)}.`);
+  }
+
+  const loaded = await Promise.all(candidates.map(async (entry) => ({ entry, implementation: await loadDataStore(entry[1], root) })));
+  const problems = loaded.flatMap(({ entry, implementation }) =>
+    typeof implementation === 'string' ? [new Error(`the data store ${label(entry)} can't be used: ${implementation}`)] : [],
+  );
+  if (problems.length > 0) {
+    throw new AggregateError(problems);
+  }
+  const usingSql = loaded.flatMap(({ entry, implementation }) =>
+    typeof implementation === 'string' || implementation.dialect === 'none' ? [] : [{ entry, dialect: implementation.dialect }],
+  );
+  const [only] = usingSql;
+  if (only === undefined) {
+    throw new Error(named === undefined ? "none of this program's data stores use SQL." : `the data store ${named} doesn't use SQL.`);
+  }
+  if (usingSql.length > 1) {
+    throw new Error(`this program has several data stores that use SQL. Choose one with --store: ${list(usingSql.map(({ entry }) => entry))}.`);
+  }
+  if (!SQL_DIALECTS.includes(only.dialect)) {
+    throw new Error(`the data store ${label(only.entry)} uses the dialect ${only.dialect}, but a schema can only be generated for ${SQL_DIALECTS.join(' or ')}.`);
+  }
+  return { symbol: only.entry[0], dialect: only.dialect };
+};
+
+/** Generate the SQL that creates the tables for a data store's entities (docs/adr/0058-sql-schemas.md). */
+const generateSql = async (file: string, options: SqlOptions): Promise<void> => {
+  await generate(file, options, async (program, root) => {
+    const { symbol, dialect } = await chooseStore(program, options.root === undefined ? root : resolve(options.root), options.store);
+    return sqlSchema(program, symbol, dialect);
   });
 };
 
@@ -543,6 +603,15 @@ generators
   .option('--title <text>', "the API's name (default: the entry file's name)")
   .option('--api-version <version>', "the API's version (default: 0.0.0)")
   .action(generateOpenApi);
+
+generators
+  .command('sql')
+  .description("Write the SQL that creates the tables for a data store's entities, in the dialect that the store uses")
+  .argument('<file>', "the program's entry .cant file, or a compiled program's .json file")
+  .option('-o, --output <file>', 'where to write the SQL (default: standard output)')
+  .option('--store <name>', 'the data store to create tables for, if several use SQL')
+  .option('--root <directory>', "the program's root, which data stores are loaded from (default: the compiled program's directory)")
+  .action(generateSql);
 
 program
   .command('version')

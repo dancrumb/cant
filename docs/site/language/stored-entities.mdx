@@ -191,7 +191,11 @@ export const Main = (parameters, { entities }) => {
     },
   };
 };
+
+Main.dialect = "none";
 ```
+
+Every store must have a `dialect`, which says which SQL its database uses, such as `"sqlite"` or `"postgres"`. Use `"none"` if it doesn't use SQL.
 
 The function's name must match the name after `dataStore`. The function and each method can be `async`. If you add a `close` method, Cant calls it when your program ends, so that you can close a connection.
 
@@ -207,3 +211,17 @@ dataStore Main from "./postgres.mjs"
 ```
 
 Don't put a parameter's value in an error that the store throws, because Cant prints the message.
+
+## Create the tables
+
+If your store uses SQLite or PostgreSQL, Cant can write its tables for you:
+
+```sh
+cant generate sql tasks.cant -o schema.sql
+```
+
+Each entity gets a table, and each field a column, with the same names as in your program. The `"@id"` column holds the entity's identifier, and a field that leads to another entity holds that entity's identifier.
+
+Dates are `timestamptz` in PostgreSQL, and milliseconds since 1970 in SQLite. Durations are milliseconds in both. A collection or a model is a single column of JSON, and your store decides how to write it. See [`cant generate sql`](/reference/cli#cant-generate-sql).
+
+In PostgreSQL, sorting a text column puts a few characters in a different order from Cant when they're mixed with emoji. [The design record](https://github.com/dancrumb/cant/blob/main/docs/adr/0058-sql-schemas.md#text-order) has an expression that your store can sort by instead.

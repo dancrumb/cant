@@ -12,6 +12,7 @@ description: "Check, run, test, format and build programs."
 | `cant fmt <files...>` | Formats files |
 | `cant build <file>` | Compiles a program to a file you can run later |
 | `cant generate openapi <file>` | Describes a program's HTTP API for other tools |
+| `cant generate sql <file>` | Writes the tables for a program's stored entities |
 | `cant version` | Prints the version |
 
 Add `--help` to any command to see its options.
@@ -101,3 +102,22 @@ Writes an OpenAPI 3.1 document, in JSON, that describes the program's [HTTP endp
 The document holds names from your program, such as those of actions, models and entities, so renaming one changes the clients made from it. It doesn't include your comments.
 
 It exits with 1 if the program doesn't compile or has no HTTP endpoints, and with 2 if the file can't be read.
+
+## cant generate sql
+
+```sh
+cant generate sql todo.cant                  # prints the SQL
+cant generate sql todo.cant -o schema.sql    # writes it to a file
+```
+
+Writes the `CREATE TABLE` statements for the [entities](/language/stored-entities) in a data store, for SQLite or PostgreSQL. The store's `dialect` says which. It takes the same files as `cant run`. It loads the store's JavaScript file to read its `dialect`, but doesn't connect to the database.
+
+| Option | What it does |
+| --- | --- |
+| `--output <file>`, `-o` | Chooses a file to write the SQL to, instead of printing it |
+| `--store <name>` | Chooses a data store. You only need it if several use SQL. |
+| `--root <directory>` | Sets where to load data stores from, for a compiled program |
+
+The statements are for an empty database. They don't change tables that already exist.
+
+It exits with 1 if the program doesn't compile or the tables can't be written, and with 2 if the file can't be read.

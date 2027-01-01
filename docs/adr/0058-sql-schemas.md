@@ -1,6 +1,6 @@
 # 0058. Generating SQL schemas
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2027-01-01
 
 ## Context
@@ -32,7 +32,7 @@ cant generate sql main.cant -o schema.sql      # writes it to a file
 cant generate sql main.cant --store Cache      # for one of several stores
 ```
 
-> **To align with ADR 0057.** The draft of ADR 0057, on OpenAPI documents, makes `cant generate` a group with a subcommand for each generator, which share rules for their input, output, `-o` and exit codes. This record follows that draft, and should be checked against it again once it is accepted. Only `--store` and `--root`, and loading the store's module, are particular to SQL.
+It is one of the generators that [ADR 0057](0057-openapi-documents.md#other-generators) makes room for, and follows its rules for input, output, `-o` and exit codes. `--store` and `--root`, and loading the store's module, are particular to SQL.
 
 - **Input.** An entry module or a compiled program, as for `cant run` ([ADR 0039](0039-compiled-programs.md#on-the-command-line)). A compiled program already holds everything the schema needs, so its format doesn't change.
 - **The store's module** is loaded, to read its [dialect](#the-dialect), from the program's root, or the directory that `--root` names, as for `cant run`. The store isn't initialized, so no secret is read and no database is reached. A module that can't be loaded is a problem, such as when its dependencies aren't installed.
@@ -280,11 +280,11 @@ A project that commits the schema can check that it is up to date by generating 
 cant generate sql main.cant | diff schema.sql -
 ```
 
-When this is implemented, the to-do example's store gets a `dialect`, and changes to follow the layout: it reads references as strings, and tells its constraints apart. It can still create its own tables, so that the example runs without a deployment step.
+The to-do example's store can use generated tables: it has a `dialect`, reads references as strings, and tells its constraints apart. It also creates any table that is missing, so that the example runs without a deployment step.
 
 ### Where the code goes
 
-The generator is a function from a compiled program, a store and a dialect to text or problems, with no access to files. The command loads the store's module and passes on its dialect. The generator doesn't depend on the command, so a built-in store could call it later. It and the interpreter both need to know which fields an entity stores and their types, which `shapeOf` in the interpreter works out now. That moves to `@dancrumb/cant-shared` ([ADR 0002](0002-share-language-code-in-cant-shared.md)), so that the schema and the shape given to a store can't disagree.
+The generator is a function from a compiled program, a store and a dialect to text or problems, with no access to files. The command loads the store's module and passes on its dialect. The generator doesn't depend on the command, so a built-in store could call it later. It and the interpreter both need to know which fields an entity stores and their types. `storedFields` in `@dancrumb/cant-shared` works that out for both ([ADR 0002](0002-share-language-code-in-cant-shared.md)), so that the schema and the shape given to a store can't disagree.
 
 ## Deferred
 

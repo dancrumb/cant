@@ -1,4 +1,4 @@
-import { CantDuration, type Changes, type Condition, type Contents, type DataStore, type DataStoreImplementation, type EntityFacets, type EntityShape, type FieldValue, type Query } from '@dancrumb/cant-native';
+import { CantDuration, type Changes, type Condition, type Contents, type DataStore, type DataStoreContext, type DataStoreImplementation, type EntityFacets, type EntityShape, type FieldValue, type Query } from '@dancrumb/cant-native';
 
 /** A data store that keeps entities in memory, for tests. Test programs load it as their `./store.js`. */
 
@@ -141,8 +141,10 @@ function compares(held: unknown, op: '=' | '!=' | '<' | '<=' | '>' | '>=', value
   }
 }
 
-export const Main: DataStoreImplementation = ({ name }, { entities }) => {
+const open = ({ name }: Record<string, unknown>, { entities }: DataStoreContext): DataStore => {
   const store = new MemoryStore(entities);
   opened.set(String(name), store);
   return store;
 };
+
+export const Main: DataStoreImplementation = Object.assign(open, { dialect: 'none' });

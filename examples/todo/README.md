@@ -79,4 +79,10 @@ The tests call the same actions, without a server. Each one starts with nothing 
 
 `sqlite.mjs` isn't specific to todos. It makes a table for each entity, so you can copy it into your own program. It can keep fields that are `TEXT`, `NUMBER`, `BOOLEAN`, enums or links to other entities, and the program won't start if an entity has any other kind.
 
+It creates any table that's missing when the program starts. To create them yourself instead, such as to review them first, run:
+
+```sh
+cant generate sql todo.cant
+```
+
 It doesn't change a table that already exists. If you change the fields in `TodoRecord`, delete `todos.db` to start again, which also deletes your todos.

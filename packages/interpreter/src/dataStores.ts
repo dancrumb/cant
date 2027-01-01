@@ -1,7 +1,7 @@
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import type { Changes, Contents, DataStore, DataStoreImplementation, EntityShape, FieldType, FoundEntity, NativeContext, Query, StoredEntity } from '@dancrumb/cant-native';
-import type { CompiledDataStore, CompiledEntity, CompiledModel, CompiledProgram, CompiledTypeRef, SourcePosition, SymbolId } from '@dancrumb/cant-shared';
+import type { Changes, Contents, DataStore, DataStoreImplementation, EntityShape, FoundEntity, NativeContext, Query, StoredEntity } from '@dancrumb/cant-native';
+import { canBeEmpty, identityOf, storedFields, type CompiledDataStore, type CompiledEntity, type CompiledModel, type CompiledProgram, type CompiledTypeRef, type SourcePosition, type SymbolId } from '@dancrumb/cant-shared';
 import { baseOf, EntityValue, nameOf, Panic, type RuntimeValue } from './runtime.ts';
 
 /**
@@ -45,11 +45,14 @@ export async function openDataStores(program: CompiledProgram, options: DataStor
   return { stores, problems };
 }
 
-/** A data store, once it is initialized, or what is wrong with it. */
-async function openDataStore(program: CompiledProgram, symbol: SymbolId, store: CompiledDataStore, options: DataStoresOptions): Promise<OpenStore | string> {
+/**
+ * Load a data store's implementation, without initializing it, or say what is wrong with it. Its
+ * `dialect` says which SQL its database uses (docs/adr/0050-data-stores.md#the-implementation).
+ */
+export async function loadDataStore(store: CompiledDataStore, root: string): Promise<DataStoreImplementation | string> {
   let module: Record<string, unknown>;
   try {
-    module = (await import(pathToFileURL(resolve(options.root, store.module)).href)) as Record<string, unknown>;
+    module = (await import(pathToFileURL(resolve(root, store.module)).href)) as Record<string, unknown>;
   } catch (caught) {
     return `${store.module} can't be loaded: ${messageOf(caught)}`;
   }
@@ -57,11 +60,24 @@ async function openDataStore(program: CompiledProgram, symbol: SymbolId, store: 
   if (typeof implementation !== 'function') {
     return `${store.module} doesn't export a function called ${store.export}.`;
   }
+  const { dialect } = implementation as Partial<DataStoreImplementation>;
+  if (typeof dialect !== 'string' || dialect === '') {
+    return `${store.export} doesn't say which dialect of SQL it uses. In ${store.module}, add \`${store.export}.dialect = "sqlite"\`, or "postgres", or "none" if it doesn't use SQL.`;
+  }
+  return implementation as DataStoreImplementation;
+}
+
+/** A data store, once it is initialized, or what is wrong with it. */
+async function openDataStore(program: CompiledProgram, symbol: SymbolId, store: CompiledDataStore, options: DataStoresOptions): Promise<OpenStore | string> {
+  const implementation = await loadDataStore(store, options.root);
+  if (typeof implementation === 'string') {
+    return implementation;
+  }
   const entities = Object.entries(program.types).flatMap(([id, type]) => (type.kind === 'entity' && type.affinity === symbol ? [shapeOf(program, id, type)] : []));
   const parameters = await options.parameters(store);
   let opened: unknown;
   try {
-    opened = await (implementation as DataStoreImplementation)(parameters, { ...options.context, entities });
+    opened = await implementation(parameters, { ...options.context, entities });
   } catch (caught) {
     return `${store.export} failed: ${messageOf(caught)}`;
   }
@@ -199,33 +215,14 @@ export function entityOf(program: CompiledProgram, symbol: SymbolId): { entity: 
   return { entity, model };
 }
 
-/** Whether a field can have no value. One with a default always has one. */
-const canBeEmpty = (field: CompiledModel['fields'][number]): boolean => field.optional && field.default === undefined;
-
+/** An entity, as its store is told about it. */
 export function shapeOf(program: CompiledProgram, symbol: SymbolId, entity: CompiledEntity): EntityShape {
   const { model } = entityOf(program, symbol);
   return {
     name: entity.name,
-    identity: entity.identity.map((field) => 'field' in field ? field.field : field.navigation),
-    fields: [
-      ...model.fields.map((field) => ({ name: field.name, optional: canBeEmpty(field), type: fieldTypeOf(program, field.type) })),
-      ...Object.entries(entity.navigation).flatMap(([name, field]) =>
-        field.held ? [{ name, optional: field.cardinality === '0..1', type: 'reference' as const }] : [],
-      ),
-    ],
+    identity: identityOf(entity),
+    fields: storedFields(program, entity, model).map(({ name, optional, type }) => ({ name, optional, type })),
   };
-}
-
-const FIELD_TYPES = { TEXT: 'text', NUMBER: 'number', BOOLEAN: 'boolean', DATE_TIME: 'dateTime', DURATION: 'duration', FILE: 'file' } as const;
-
-function fieldTypeOf(program: CompiledProgram, type: CompiledTypeRef): FieldType {
-  if (type.kind === 'base') {
-    return FIELD_TYPES[type.name];
-  }
-  const declared = type.kind === 'named' ? program.types[type.symbol] : undefined;
-  // An enum has the type of its values.
-  const value = type.kind === 'enum' ? type.values[0] : declared?.kind === 'enum' ? declared.members[0]?.[1] : undefined;
-  return value?.kind ?? 'structure';
 }
 
 /** The contents a store gave for an entity, as the program's values: each field of its model, and each reference it holds. */
@@ -272,6 +269,8 @@ export function readContents(
   return values;
 }
 
+const BASE_KINDS = { TEXT: 'text', NUMBER: 'number', BOOLEAN: 'boolean', DATE_TIME: 'dateTime', DURATION: 'duration', FILE: 'file' } as const;
+
 /** Reads values as the types that an entity's model gives them. */
 class Reader {
   private readonly program: CompiledProgram;
@@ -293,7 +292,7 @@ class Reader {
           throw new Panic(`The interpreter can't hold a FILE yet, such as ${path}.`);
         }
         const base = baseOf(value);
-        if (base?.kind !== FIELD_TYPES[type.name] || (typeof base.value === 'number' && !Number.isFinite(base.value))) {
+        if (base?.kind !== BASE_KINDS[type.name] || (typeof base.value === 'number' && !Number.isFinite(base.value))) {
           throw this.wrong(path, `isn't a ${type.name}`);
         }
         return base;

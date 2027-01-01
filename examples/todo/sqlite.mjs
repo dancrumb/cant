@@ -9,6 +9,10 @@ const UNIQUE_CONSTRAINT_FAILED = 2067;
 const quote = (name) => `"${name.replaceAll('"', '""')}"`;
 const toSql = (value) => (typeof value === "boolean" ? Number(value) : value);
 
+// Whether a change was refused because another entity has the same identity, and not by another unique column.
+const sameIdentity = (error, entity, identity) =>
+  error.errcode === UNIQUE_CONSTRAINT_FAILED && error.message === `UNIQUE constraint failed: ${identity.map((field) => `${entity}.${field}`).join(", ")}`;
+
 export const Main = ({ file }, { entities }) => {
   if (typeof file !== "string") throw new Error("The parameter file must be the path of a database file.");
   const shapes = new Map(entities.map((shape) => [shape.name, shape]));
@@ -28,10 +32,12 @@ export const Main = ({ file }, { entities }) => {
   }
   for (const { name, fields, identity } of entities) {
     const columns = fields.map((field) => `${quote(field.name)} ${COLUMN_TYPES[field.type]}${field.optional ? "" : " NOT NULL"}`);
-    const unique = identity.length > 0 ? [`UNIQUE (${identity.map(quote).join(", ")})`] : [];
     // AUTOINCREMENT means that a deleted entity's identifier is never used again.
-    const definitions = ['"@id" INTEGER PRIMARY KEY AUTOINCREMENT', ...columns, ...unique];
-    db.exec(`CREATE TABLE IF NOT EXISTS ${quote(name)} (${definitions.join(", ")})`);
+    const definitions = ['"@id" INTEGER PRIMARY KEY AUTOINCREMENT', ...columns];
+    db.exec(`CREATE TABLE IF NOT EXISTS ${quote(name)} (${definitions.join(", ")}) STRICT`);
+    if (identity.length > 0) {
+      db.exec(`CREATE UNIQUE INDEX IF NOT EXISTS ${quote(`${name}.@identity`)} ON ${quote(name)} (${identity.map(quote).join(", ")})`);
+    }
   }
 
   // Each of these gives some SQL, and the values for its placeholders.
@@ -60,15 +66,17 @@ export const Main = ({ file }, { entities }) => {
   const toEntity = (entity, row) => {
     const contents = {};
     for (const { name, type } of shapes.get(entity).fields) {
-      if (row[name] !== null) contents[name] = type === "boolean" ? row[name] === 1 : row[name];
+      if (row[name] === null) continue;
+      // An identifier is always a string in Cant, but tables from `cant generate sql` hold some as numbers.
+      contents[name] = type === "boolean" ? row[name] === 1 : type === "reference" ? String(row[name]) : row[name];
     }
     return { id: String(row["@id"]), contents };
   };
-  const unlessDuplicate = (change) => {
+  const unlessDuplicate = (entity, change) => {
     try {
       return change();
     } catch (error) {
-      if (error.errcode === UNIQUE_CONSTRAINT_FAILED) return "duplicate";
+      if (sameIdentity(error, entity, shapes.get(entity).identity)) return "duplicate";
       throw error;
     }
   };
@@ -92,7 +100,7 @@ export const Main = ({ file }, { entities }) => {
       const { fields } = shapes.get(entity);
       const names = fields.map(({ name }) => quote(name)).join(", ");
       const insert = db.prepare(`INSERT INTO ${quote(entity)} (${names}) VALUES (${fields.map(() => "?").join(", ")})`);
-      return unlessDuplicate(() => {
+      return unlessDuplicate(entity, () => {
         const { lastInsertRowid } = insert.run(...fields.map(({ name }) => toSql(contents[name]) ?? null));
         return { id: String(lastInsertRowid) };
       });
@@ -103,7 +111,7 @@ export const Main = ({ file }, { entities }) => {
       // With nothing to change, this still finds out whether the entity is there.
       const assignments = changes.length > 0 ? changes.map(([name]) => `${quote(name)} = ?`).join(", ") : '"@id" = "@id"';
       const change = db.prepare(`UPDATE ${quote(facets.entity)} SET ${assignments} WHERE ${where}`);
-      return unlessDuplicate(() => (change.run(...changes.map(([, value]) => toSql(value)), ...values).changes > 0 ? "updated" : "missing"));
+      return unlessDuplicate(facets.entity, () => (change.run(...changes.map(([, value]) => toSql(value)), ...values).changes > 0 ? "updated" : "missing"));
     },
     delete(facets) {
       const [where, values] = target(facets);
@@ -114,3 +122,6 @@ export const Main = ({ file }, { entities }) => {
     },
   };
 };
+
+// Which SQL this store uses, so that `cant generate sql` can write its tables.
+Main.dialect = "sqlite";

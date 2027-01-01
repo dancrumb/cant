@@ -56,7 +56,11 @@ writeFileSync(
   export const EmptyId = () => store({ entities: [{ id: '', contents: good }] });
   export const TooMany = () => store({ entities: ['1', '2', '3'].map((id) => ({ id, contents: good })) });
   export const FailsToFind = () => ({ ...store(), find() { throw new Error('lost connection'); } });
-  export const FailsToClose = () => ({ ...store({ entities: [{ id: '1', contents: good }] }), close() { throw new Error('stuck'); } });`,
+  export const FailsToClose = () => ({ ...store({ entities: [{ id: '1', contents: good }] }), close() { throw new Error('stuck'); } });
+  for (const implementation of [Good, Lazy, Throws, Partial, Nothing, NoName, WrongType, WrongEnum, WrongElement, Infinite, Extra, NoOwner, EmptyOwner, NoEntities, EmptyId, TooMany, FailsToFind, FailsToClose]) {
+    implementation.dialect = 'none';
+  }
+  export const NoDialect = () => { events.push('opened without a dialect'); };`,
 );
 
 /** A program with an entity in each store given, whose action finds a `Thing` in the first and reads its name. */
@@ -138,9 +142,9 @@ test('loads contents that find left out', async () => {
 
 test('reports everything that stops the stores from being initialized at once, and closes the others', async () => {
   events.length = 0;
-  const message = await panicOf(program({ Throws: {}, Partial: { position: at(2) }, Nothing: {}, NotAFunction: {}, Missing: { module: 'missing.mjs' }, Good: {} }));
+  const message = await panicOf(program({ Throws: {}, Partial: { position: at(2) }, Nothing: {}, NotAFunction: {}, Missing: { module: 'missing.mjs' }, NoDialect: {}, Good: {} }));
   const lines = message.split('\n');
-  assert.equal(lines[0], "The program can't start, because 5 data stores can't be initialized:");
+  assert.equal(lines[0], "The program can't start, because 6 data stores can't be initialized:");
   assert.deepEqual(lines.slice(1, 5), [
     '  Throws (main.cant:1:1): Throws failed: no route to host',
     '  Partial (main.cant:2:1): what Partial gave has no `update`, `delete` method.',
@@ -148,6 +152,7 @@ test('reports everything that stops the stores from being initialized at once, a
     "  NotAFunction (main.cant:1:1): store.mjs doesn't export a function called NotAFunction.",
   ]);
   assert.match(lines[5] ?? '', /^ {2}Missing \(main\.cant:1:1\): missing\.mjs can't be loaded: /);
+  assert.match(message, /^ {2}NoDialect \(main\.cant:1:1\): NoDialect doesn't say which dialect of SQL it uses\. In store\.mjs, add `NoDialect\.dialect = "sqlite"`/m);
   assert.deepEqual(events, ['open {}', 'close']);
 });
 

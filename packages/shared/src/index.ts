@@ -29,3 +29,6 @@ export type { BaseValue, CollectionValue, EnumValue, ObjectInstance, Value } fro
 
 export { COMPILED_FORMAT } from './compiled.ts';
 export type * from './compiled.ts';
+
+export { canBeEmpty, identityOf, storedFields } from './storage.ts';
+export type { StoredField, StoredFieldType } from './storage.ts';
