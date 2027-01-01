@@ -125,7 +125,10 @@ export const Main = async ({ host, password, poolSize }, { signal, entities }) =
     async close() { await pool.end(); },
   };
 };
+Main.dialect = "postgres";
 ```
+
+An implementation must also say which dialect of SQL its database uses, in a property of the function, `dialect`. It is a `string` that isn't empty, such as `"postgres"` or `"sqlite"`, or `"none"` if the store doesn't use SQL. Tools read it to generate what the store needs, such as its tables ([ADR 0058](0058-sql-schemas.md)). It is on the function, not on the store that the function returns, so that it can be read without the store's parameters or its database. An implementation that works with several databases is exported once for each.
 
 The context's `entities` describes each entity that has an affinity with the store, so that the store can choose its tables or check that they exist:
 
@@ -272,7 +275,7 @@ A reference is only an `id`, so related entities can be in different stores. The
 
 The interpreter initializes data stores when the program starts, after it has read the program's secrets ([ADR 0049](0049-secrets.md)) and before any trigger runs. It initializes each store once, and only those that some entity has an affinity with. So a library can export a store that needs parameters without every program that imports it having to give them.
 
-If anything goes wrong, the program doesn't start. As for secrets, every problem is reported at once, each naming the store: its module can't be loaded, it doesn't export the implementation, the implementation throws, or what it returns lacks one of the five methods. An implementation must not put a parameter's value in an error, since it may be secret, and the error's message is reported.
+If anything goes wrong, the program doesn't start. As for secrets, every problem is reported at once, each naming the store: its module can't be loaded, it doesn't export the implementation, the implementation has no `dialect`, the implementation throws, or what it returns lacks one of the five methods. An implementation must not put a parameter's value in an error, since it may be secret, and the error's message is reported.
 
 When the program ends, the interpreter calls `close` on each store that has it, and waits for it. Without that, an open connection could keep the process running.
 
@@ -309,4 +312,4 @@ A test run never uses a program's data stores. Each test case has its own empty 
 - Because a relation is an `id`, entities in different stores can be related. Without transactions, two changes at the same moment can still break a cardinality, such as a `Task` being created while its owner is deleted. A database's own foreign keys can prevent that, but only within one store.
 - Reading a to-many navigation field is a `find`, so doing it for each of many entities makes many queries.
 - A mistake in a store's parameters is found when the program starts, not when it is compiled.
-- A store is an ordinary function that returns an object, so one can be written without a Cant package, unless it stores `DURATION`s, which need `CantDuration` ([ADR 0036](0036-native-modules.md#the-native-api)). That package isn't published yet, and would need to be.
+- A store is an ordinary function, with a `dialect`, that returns an object, so one can be written without a Cant package, unless it stores `DURATION`s, which need `CantDuration` ([ADR 0036](0036-native-modules.md#the-native-api)). That package isn't published yet, and would need to be.

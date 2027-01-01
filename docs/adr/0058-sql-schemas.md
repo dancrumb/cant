@@ -27,14 +27,15 @@ This ADR covers the schema only: the statements that create empty tables. Querie
 `cant generate sql` prints the SQL that creates the tables for one data store's entities:
 
 ```sh
-cant generate sql main.cant --dialect postgres                   # prints it
-cant generate sql main.cant --dialect postgres -o schema.sql     # writes it to a file
-cant generate sql main.cant --dialect sqlite --store Cache       # for one of several stores
+cant generate sql main.cant                    # prints it
+cant generate sql main.cant -o schema.sql      # writes it to a file
+cant generate sql main.cant --store Cache      # for one of several stores
 ```
 
-> **To align with ADR 0057.** The draft of ADR 0057, on OpenAPI documents, makes `cant generate` a group with a subcommand for each generator, which share rules for their input, output, `-o` and exit codes. This record follows that draft, and should be checked against it again once it is accepted. Only `--dialect` and `--store` are particular to SQL.
+> **To align with ADR 0057.** The draft of ADR 0057, on OpenAPI documents, makes `cant generate` a group with a subcommand for each generator, which share rules for their input, output, `-o` and exit codes. This record follows that draft, and should be checked against it again once it is accepted. Only `--store` and `--root`, and loading the store's module, are particular to SQL.
 
-- **Input.** An entry module or a compiled program, as for `cant run` ([ADR 0039](0039-compiled-programs.md#on-the-command-line)). A compiled program already holds everything the schema needs, so its format doesn't change. Nothing is run: no store is initialized, no secret is read and no database is reached.
+- **Input.** An entry module or a compiled program, as for `cant run` ([ADR 0039](0039-compiled-programs.md#on-the-command-line)). A compiled program already holds everything the schema needs, so its format doesn't change.
+- **The store's module** is loaded, to read its [dialect](#the-dialect), from the program's root, or the directory that `--root` names, as for `cant run`. The store isn't initialized, so no secret is read and no database is reached. A module that can't be loaded is a problem, such as when its dependencies aren't installed.
 - **Output.** Standard output, or the file that `-o` names. The same program always gives the same text, with no date, version or path in it, so the file can be committed, and a build can compare it with a new one.
 - **Problems.** They are all reported together, on standard error, and nothing is written. Unlike `cant build`, the command leaves an earlier file in place, since it is likely to be a reviewed one.
 - **Exit codes.** 0 if it worked, 1 if the program or the schema has a problem, and 2 if the file can't be read.
@@ -43,15 +44,24 @@ cant generate sql main.cant --dialect sqlite --store Cache       # for one of se
 
 Each run is for one store, since different stores are usually different databases.
 
-- If the program's entities have an affinity with only one store, it is used.
+- If the program's entities have an affinity with only one store that uses SQL, it is used. Stores whose dialect is `"none"` don't count.
 - If there are several, `--store` is required, and the error lists them. It takes the name the store is declared with or, if two modules declare stores with the same name, its symbol ID, such as `lib/audit.cant#Main`.
-- If no entity has an affinity with a store, that is an error.
+- If there are none, or `--store` names one that doesn't use SQL, that is an error.
 
 Entities in other stores are left out, and so are entities without an affinity.
 
-#### Choosing a dialect
+#### The dialect
 
-`--dialect` is `sqlite` or `postgres`, and is required. The compiler can't work it out, since a store's implementation is opaque, and a guess would often produce SQL that runs but is wrong.
+The store's implementation says which dialect it uses, in its `dialect` property, which every implementation must have ([ADR 0050](0050-data-stores.md#the-implementation)):
+
+```js
+export const Main = ({ file }, { entities }) => { /* … */ };
+Main.dialect = "sqlite";
+```
+
+So nobody has to give it to the command, and the schema can't be for a different database from the one the store uses. A store that is declared `from` another has the same implementation, and so the same dialect.
+
+The command supports `"sqlite"` and `"postgres"`. An implementation can name any other dialect, such as `"mysql"`, and its programs still run, but generating a schema for it is an error that says which dialects are supported.
 
 These two come first because they cover the two common cases, an embedded database and a server, and because both can follow Cant's rules. SQLite has to be 3.37 or later, for `STRICT` tables, and Node.js 22 comes with a later one than that. Nothing in the schema needs a recent PostgreSQL.
 
@@ -252,7 +262,7 @@ PostgreSQL's text also can't contain U+0000, so storing it fails.
 
 ### Who uses the schema
 
-The schema is for people who would otherwise write these tables by hand: those who create a database in a deployment step, and those who write a store. A store isn't required to use this layout, and the command can't tell whether it does.
+The schema is for people who would otherwise write these tables by hand: those who create a database in a deployment step, and those who write a store. A store isn't required to use this layout, and the command can't tell whether it does: `dialect` only says which SQL its database understands.
 
 What keeps the two consistent is that the layout is fixed by this ADR, and that **a store can work out all that it needs from its `EntityShape`**. The table's name, the columns' names and how each value is held follow from the shape alone. What the shape doesn't say, such as which table a reference is to, only affects constraints, which a store never has to know about.
 
@@ -267,14 +277,14 @@ A store that uses a generated schema:
 A project that commits the schema can check that it is up to date by generating it again and comparing:
 
 ```sh
-cant generate sql main.cant --dialect postgres | diff schema.sql -
+cant generate sql main.cant | diff schema.sql -
 ```
 
-When this is implemented, the to-do example's store changes to follow the layout: it reads references as strings, and tells its constraints apart. It can still create its own tables, so that the example runs without a deployment step.
+When this is implemented, the to-do example's store gets a `dialect`, and changes to follow the layout: it reads references as strings, and tells its constraints apart. It can still create its own tables, so that the example runs without a deployment step.
 
 ### Where the code goes
 
-The generator is a function from a compiled program, a store and a dialect to text or problems, with no access to files. It doesn't depend on the command, so a built-in store could call it later. It and the interpreter both need to know which fields an entity stores and their types, which `shapeOf` in the interpreter works out now. That moves to `@dancrumb/cant-shared` ([ADR 0002](0002-share-language-code-in-cant-shared.md)), so that the schema and the shape given to a store can't disagree.
+The generator is a function from a compiled program, a store and a dialect to text or problems, with no access to files. The command loads the store's module and passes on its dialect. The generator doesn't depend on the command, so a built-in store could call it later. It and the interpreter both need to know which fields an entity stores and their types, which `shapeOf` in the interpreter works out now. That moves to `@dancrumb/cant-shared` ([ADR 0002](0002-share-language-code-in-cant-shared.md)), so that the schema and the shape given to a store can't disagree.
 
 ## Deferred
 
@@ -288,6 +298,8 @@ The generator is a function from a compiled program, a store and a dialect to te
 
 - A program's tables can be created from its entities, reviewed and committed, and its store doesn't need permission to create them.
 - The rules that are easy to get wrong, such as the order of text and how each type is held, are settled in one place, for anyone who writes an SQL store.
+- The dialect is declared once, by whoever writes the store, so a schema always suits its store's database. The cost is that every implementation has to have one, even if it doesn't use SQL, and a program whose store has none stops starting until it is added.
+- Generating a schema loads the store's module, so its dependencies have to be installed, and any code at the top of the module runs.
 - Names are the same in the program and the database. The cost is that they have to be quoted in SQL written by hand, as in `SELECT "title" FROM "Task"`, and that they look unusual beside tables in `snake_case`.
 - Renaming an entity or a field changes the schema, and without migrations, the database has to be changed by hand.
 - Nothing proves that a store follows the layout. If one doesn't, the program finds out when it starts, if the store checks its tables, or otherwise when it uses them.
