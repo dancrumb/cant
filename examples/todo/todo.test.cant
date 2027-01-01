@@ -1,0 +1,47 @@
+import Errors
+import "./todo.cant" into todo
+
+action FinishesTodo(): VOID raises @all
+    body
+        milk := todo::CreateTodo(title := "Buy milk", notes := "Oat, if they have it")
+        todo::CreateTodo(title := "Write docs")
+        todo::UpdateTodo(todo := milk, status := todo::Status.Done)
+
+        open := todo::ListTodos(status := todo::Status.Open)
+        assert open.total == 1, "one is still open"
+        for item in open.items
+            assert item.title == "Write docs", "the open one is Write docs"
+
+        stored := single todo::Todo where status == todo::Status.Done
+        assert stored.title == "Buy milk", "its title is the same"
+        assert stored.notes orElse "" == "Oat, if they have it", "its notes are the same"
+
+action DeletesTodo(): VOID raises @all
+    body
+        todo::DeleteTodo(todo::CreateTodo(title := "Buy milk"))
+        assert todo::ListTodos().total == 0, "nothing is left"
+
+trigger todo::CreateTodo on TestCase
+    parameters
+        name := "starts a todo as open"
+    arguments
+        title := "Buy milk"
+    assertions
+        @result.status == todo::Status.Open, "expected open, but got ${@result.status}"
+        isEmpty @result.notes, "it has no notes"
+
+trigger todo::CreateTodo on TestCase
+    parameters
+        name := "refuses a blank title"
+    arguments
+        title := "   "
+    assertions
+        @error instanceOf todo::BlankTitle, "it says the title is blank"
+
+trigger FinishesTodo on TestCase
+    parameters
+        name := "finishes a todo"
+
+trigger DeletesTodo on TestCase
+    parameters
+        name := "deletes a todo"

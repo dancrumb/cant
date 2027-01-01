@@ -1,0 +1,100 @@
+import Errors
+import Text
+
+dataStore Main from "./sqlite.mjs"
+    parameters
+        file := "todos.db"
+
+export enum Status
+    Open := "open"
+    Done := "done"
+
+model TodoRecord
+    title: TEXT
+    notes?: TEXT
+    status?: Status := Status.Open
+
+export entity Todo
+    affinity Main
+    models
+        TodoRecord
+    expose
+        @all
+
+export error BlankTitle
+
+export action CreateTodo(title: TEXT, notes?: TEXT): Todo raises BlankTitle, Errors::Duplicate
+    body
+        if Text::trim(title) == ""
+            raise BlankTitle()
+        if isEmpty notes
+            return create Todo(title := title)
+        return create Todo(title := title, notes := notes)
+
+export action ListTodos(status?: Status): PAGE(Todo)
+    body
+        if isEmpty status
+            return pageOf Todo orderBy title size 100
+        return pageOf Todo where status == status orderBy title size 100
+
+export action GetTodo(todo: Todo): Todo
+    body
+        return todo
+
+// Changes only what it's given, so a request can send just the new status
+export action UpdateTodo(todo: Todo, title?: TEXT, notes?: TEXT, status?: Status): Todo raises BlankTitle, Errors::NotFound, Errors::Duplicate
+    body
+        if !isEmpty title
+            if Text::trim(title) == ""
+                raise BlankTitle()
+            todo.title := title
+        if !isEmpty notes
+            todo.notes := notes
+        if !isEmpty status
+            todo.status := status
+        update todo
+        return todo
+
+export action DeleteTodo(todo: Todo): VOID raises Errors::NotFound
+    body
+        delete todo
+
+trigger CreateTodo on HttpRequest
+    endpoint POST /todos
+    statusCode 201
+    responseHeaders {
+        "Location" := "/todos/${@result.@id}",
+    }
+    arguments
+        title := @request.body.title
+        notes := @request.body.notes
+    errors
+        BlankTitle := 400
+
+trigger ListTodos on HttpRequest
+    endpoint GET /todos
+    arguments
+        status := @request.query.status
+
+trigger GetTodo on HttpRequest
+    endpoint GET /todos/{id}
+    arguments
+        todo := @request.path.id
+
+trigger UpdateTodo on HttpRequest
+    endpoint PATCH /todos/{id}
+    arguments
+        todo := @request.path.id
+        title := @request.body.title
+        notes := @request.body.notes
+        status := @request.body.status
+    errors
+        BlankTitle := 400
+        Errors::NotFound := 404
+
+trigger DeleteTodo on HttpRequest
+    endpoint DELETE /todos/{id}
+    arguments
+        todo := @request.path.id
+    errors
+        Errors::NotFound := 404
