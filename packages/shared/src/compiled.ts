@@ -25,7 +25,7 @@ export interface CompiledProgram {
 }
 
 /** The version of the compiled program's structure, which the interpreter checks. */
-export const COMPILED_FORMAT = 7;
+export const COMPILED_FORMAT = 8;
 
 /** The source of each module, kept apart from the compiled program (docs/adr/0039-compiled-programs.md). */
 export interface SourceMap {
@@ -234,6 +234,8 @@ export interface CompiledHttp {
   statusCode: number;
   /** The reply's body, if it isn't what the action returned. A member that is empty is left out of it. */
   body?: CompiledExpression;
+  /** The type of `body`, for describing the reply (docs/adr/0057-openapi-documents.md). */
+  bodyType?: CompiledTypeRef;
   /** The reply's own headers, whose values are all text. */
   headers: [name: string, value: CompiledExpression][];
   /** The status for each error that a client is told about. */

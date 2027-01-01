@@ -13,6 +13,8 @@ import { compile } from '@dancrumb/cant-compiler';
 import { run, type Panic } from '@dancrumb/cant-interpreter';
 import type { Query } from '@dancrumb/cant-native';
 import { opened, type MemoryStore } from './memoryStore.test.helper.ts';
+import { openApi } from './openapi.ts';
+import { DocumentChecker } from './openapi.test.helper.ts';
 
 /** Programs that answer HTTP requests, compiled and run (docs/adr/0053-http-requests.md). */
 
@@ -42,6 +44,9 @@ interface Server {
   stop: () => Promise<number>;
 }
 
+/** Each server's OpenAPI document, by its URL, which every reply that `ask` gets is checked against. */
+const documents = new Map<string, DocumentChecker>();
+
 /** Compile a program, and use it while it answers requests. */
 async function serving(lines: string[], use: (server: Server) => Promise<void>): Promise<void> {
   const { entry, name } = written(lines);
@@ -59,6 +64,7 @@ async function serving(lines: string[], use: (server: Server) => Promise<void>):
     });
     finished.catch(reject);
   });
+  documents.set(url, new DocumentChecker(openApi(result.program)));
   const store = opened.get(name);
   const stop = async (): Promise<number> => {
     stopping.abort();
@@ -79,7 +85,9 @@ async function ask(url: string, method: string, path: string, body?: unknown): P
     ...(body !== undefined && { body: JSON.stringify(body), headers: { 'Content-Type': 'application/json; charset=utf-8' } }),
   });
   const text = await response.text();
-  return [response.status, text === '' ? undefined : JSON.parse(text)];
+  const reply: unknown = text === '' ? undefined : JSON.parse(text);
+  documents.get(url)?.check({ method, path, body, status: response.status, reply, headers: response.headers });
+  return [response.status, reply];
 }
 
 const TODOS = [
@@ -299,6 +307,32 @@ test('writes each kind of value as JSON, and leaves out parameters that a reques
       assert.deepEqual(await ask(url, 'POST', '/things?fallback=some', body), [200, thing('some')]);
       assert.deepEqual(await ask(url, 'POST', '/things?label=a%20b+c&fallback=some', body), [200, thing('a b c')]);
       assert.equal(panics.length, 0);
+    },
+  );
+});
+
+test('leaves the empty slots of an array out of a reply', async () => {
+  await serving(
+    [
+      'action Some(): [TEXT]',
+      '    body',
+      '        letters := ["a", "b", "c"]',
+      '        delete letters[1]',
+      '        letters[5] := "f"',
+      '        return letters',
+      'trigger Some on HttpRequest',
+      '    endpoint GET /some',
+      'action None(): [TEXT]',
+      '    body',
+      '        letters := ["a"]',
+      '        delete letters[0]',
+      '        return letters',
+      'trigger None on HttpRequest',
+      '    endpoint GET /none',
+    ],
+    async ({ url }) => {
+      assert.deepEqual(await ask(url, 'GET', '/some'), [200, ['a', 'c', 'f']]);
+      assert.deepEqual(await ask(url, 'GET', '/none'), [200, []]);
     },
   );
 });

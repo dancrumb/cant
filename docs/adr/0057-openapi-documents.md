@@ -1,6 +1,6 @@
 # 0057. OpenAPI documents
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2027-01-01
 
 ## Context
@@ -67,7 +67,7 @@ This covers every reply that Cant makes for an endpoint. It doesn't cover those 
 
 Each `HttpRequest` trigger becomes one operation.
 
-- **Paths** are written as in the `endpoint`, with the same percent-encoding, and a trailing slash is kept.
+- **Paths** are written as in the `endpoint`, with anything that has to be percent-encoded still encoded, and a trailing slash is kept.
 - **The same path with different names.** Cant allows `GET /todos/{id}` beside `DELETE /todos/{todo}`. OpenAPI treats them as one path, which can only have one set of names, so the first trigger's are used for both. A parameter's name is never sent, so clients aren't affected.
 - **`operationId`** is the action's name, such as `CreateTodo`. It must be unique, and two triggers can run the same action, or actions with the same name from different modules. The first trigger then keeps the name, and the others add their method and path, as in `ListTodos_GET_archive`. So adding a trigger after the others doesn't rename a generated client's methods.
 - **`HEAD`** isn't listed, although the interpreter answers it wherever it answers `GET`. It would double the number of operations and say nothing new.
@@ -77,7 +77,7 @@ Each `HttpRequest` trigger becomes one operation.
 | In Cant | In the document |
 | --- | --- |
 | `{id}` in a path | A required path parameter: a string with at least one character |
-| `{id}`, given to an entity parameter | The same, described as `The @id of a Todo.` |
+| `{id}`, given to an entity parameter | The same, described as `Todo's @id.` |
 | `@request.query.status`, anywhere in the trigger | An optional query parameter, which is a string |
 | `@request.query`, used whole | One query parameter that is an object of strings, with `style: form` and `explode: true`, which means any names |
 | A path or query value given to an enum parameter, with or without an `orElse` | The enum's schema |
@@ -96,8 +96,8 @@ Each `HttpRequest` trigger becomes one operation.
 | `TEXT` | `string` |
 | `NUMBER` | `number` |
 | `BOOLEAN` | `boolean` |
-| `DATE_TIME` | `string`, with `format: date-time`. In a request, it also has a `pattern`, since Cant reads at most three decimal places of a second |
-| `DURATION` | `string`, with a `pattern`. There is no `format: duration`, because it allows weeks, months and years, which Cant doesn't, and doesn't allow fractions of a second or negative durations |
+| `DATE_TIME` | `string`, with `format: date-time` and a `pattern`, since Cant reads at most three decimal places of a second |
+| `DURATION` | `string`, with a `pattern`. There is no `format: duration`, because it allows weeks, months and years, which Cant doesn't, and doesn't allow fractions of a second. In a reply, the pattern allows a `-` at the start, since a duration can be negative |
 | An enum | Its value type, with its values in `enum`. Its members' names aren't sent, so they aren't in the document |
 | `[T]`, `SET(T)` | `array` |
 | `{T}` | `object`, with `T` as `additionalProperties` |
@@ -109,14 +109,14 @@ Each `HttpRequest` trigger becomes one operation.
 
 - **Optional fields** aren't in `required`, and never allow `null` in a reply, since the interpreter leaves out a field that is empty.
 - **Fields with defaults** can be left out of a request, but are always in a reply.
-- **Empty slots.** Deleting an array's element leaves an empty slot ([ADR 0021](0021-collections.md)), which a reply has sent as `null` until now. This record changes that part of [ADR 0053](0053-http-requests.md#the-reply): a reply skips empty slots, as `for` and converting to text do. So `["a", "b", "c"]` without its second element is sent as `["a","c"]`, and an array with only empty slots is sent as `[]`. An item in a reply is then never `null`, and the document doesn't need to allow it.
+- **Empty slots.** Deleting an array's element leaves an empty slot ([ADR 0021](0021-collections.md)), which a reply used to send as `null`. This record changed that part of [ADR 0053](0053-http-requests.md#the-reply): a reply skips empty slots, as `for` and converting to text do. So `["a", "b", "c"]` without its second element is sent as `["a","c"]`, and an array with only empty slots is sent as `[]`. An item in a reply is then never `null`, and the document doesn't need to allow it.
 
 #### Components
 
 Every named enum, model and entity that an endpoint uses is a schema in `components`, and so is each page and each error in a reply. Everything else, such as an inline enum or a trigger's `body`, is written where it is used.
 
 - **Names** are as declared, such as `Todo`. A page is named after its entity, such as `TodoPage`.
-- **Requests and replies can differ.** A model with a default has one schema for requests and another for replies. If an endpoint uses both, and they aren't the same, the one for requests has `Input` added to its name, as in `AddressInput`. This goes for any model that holds such a model too.
+- **Requests and replies can differ.** A model with a default, or a `DURATION`, has one schema for requests and another for replies. If the document needs both, the one for requests has `Input` added to its name, as in `AddressInput`. This goes for any model that holds such a model too.
 - **Clashes.** If two modules declare the same name, both are written with their modules, as in `billing.Address` and `lib.crm.Address`. A name that clashes with one that Cant gives, such as `TodoPage` or `BadRequest`, is written with its module too.
 
 ### Replies
@@ -171,13 +171,14 @@ Where OpenAPI can't express something, the document says less, by the rules in [
 - That a query parameter given twice has its first value.
 - Which endpoint answers when a path matches two of them, such as `/{kind}/latest` and `/invoices/{id}`. OpenAPI only says that a path with no parameters comes first, and leaves the rest to tools.
 - What a path or query value must be when the trigger builds an enum's value from it, as in `"${@request.path.size}-box"`. It is a string, and the 400 is listed.
+- A `DATE_TIME` in a reply whose year is before 0 or after 9999, which `format: date-time` can't hold.
 - That two different ways of writing the same `DATE_TIME` both match an enum's value. Only one is listed.
 
 If a later version of Cant adds something that would make a document wrong rather than less exact, such as a reply that isn't JSON, the command must learn to describe it, or fail and say which trigger it can't describe. It never leaves an endpoint out silently.
 
 ### What the compiled program needs
 
-`CompiledHttp` gains `bodyType`, the type of the reply's `body`, if the trigger has one. The compiler already works it out to check the reply. `COMPILED_FORMAT` goes up by one, so programs have to be built again.
+`CompiledHttp` gains `bodyType`, the type of the reply's `body`, if the trigger has one. The compiler already works it out to check the reply. `COMPILED_FORMAT` becomes 8, so programs have to be built again.
 
 The document is made from the compiled program alone, whichever input is given, so both give the same one. The generator is only used by the `cant` command, so it is part of that package ([ADR 0002](0002-share-language-code-in-cant-shared.md)).
 

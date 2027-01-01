@@ -3,8 +3,9 @@ import { mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync }
 import { basename, dirname, join, relative, resolve } from 'node:path';
 import { checkProgram, compile, fileSystemHost, findManifest, formatDiagnostic, type Diagnostic } from '@dancrumb/cant-compiler';
 import { Panic, run, runTests, type ServeOptions, type TestResult } from '@dancrumb/cant-interpreter';
-import { format, ParseError, type CompiledProgram, type SourceMap } from '@dancrumb/cant-shared';
+import { COMPILED_FORMAT, format, ParseError, type CompiledProgram, type SourceMap } from '@dancrumb/cant-shared';
 import { Command, InvalidArgumentError, Option } from 'commander';
+import { openApi } from './openapi.ts';
 
 /**
  * The `cant` command. It checks, builds and formats programs with the compiler, and runs them
@@ -208,6 +209,30 @@ const readCompiled = (path: string): { program: CompiledProgram; sourceMap?: Sou
   return map === undefined ? { program } : { program, sourceMap: JSON.parse(map) as SourceMap };
 };
 
+/**
+ * The program that a command was given: an entry module, which is compiled, or a compiled program,
+ * whose root is the directory it is in. If there isn't one, say why, and set the exit code: 2 if
+ * the file can't be read, or otherwise 1.
+ */
+const loadProgram = (path: string): { program: CompiledProgram; sourceMap?: SourceMap; root: string } | undefined => {
+  if (path.endsWith('.json')) {
+    const read = readCompiled(path);
+    if (read === undefined) {
+      console.error(`${shown(path)}: error: can't read the file.`);
+      process.exitCode = 2;
+      return undefined;
+    }
+    return { ...read, root: dirname(path) };
+  }
+  const result = compile(path, fileSystemHost);
+  if ('diagnostics' in result) {
+    printProblems(result.diagnostics);
+    process.exitCode = unreadable(result.diagnostics, path) ? 2 : 1;
+    return undefined;
+  }
+  return result;
+};
+
 /** Print a panic, with the line of source it happened on when the source map has it. */
 const printPanic = (panic: Panic, program: CompiledProgram, sourceMap: SourceMap | undefined): void => {
   const { position } = panic;
@@ -230,23 +255,9 @@ const printPanic = (panic: Panic, program: CompiledProgram, sourceMap: SourceMap
  */
 const runProgram = async (file: string, options: RunCommandOptions): Promise<void> => {
   const path = resolve(file);
-  let compiled: { program: CompiledProgram; sourceMap?: SourceMap; root: string };
-  if (path.endsWith('.json')) {
-    const read = readCompiled(path);
-    if (read === undefined) {
-      console.error(`${shown(path)}: error: can't read the file.`);
-      process.exitCode = 2;
-      return;
-    }
-    compiled = { ...read, root: dirname(path) };
-  } else {
-    const result = compile(path, fileSystemHost);
-    if ('diagnostics' in result) {
-      printProblems(result.diagnostics);
-      process.exitCode = unreadable(result.diagnostics, path) ? 2 : 1;
-      return;
-    }
-    compiled = result;
+  const compiled = loadProgram(path);
+  if (compiled === undefined) {
+    return;
   }
 
   const { program, sourceMap } = compiled;
@@ -290,6 +301,62 @@ const runProgram = async (file: string, options: RunCommandOptions): Promise<voi
     }
     process.exitCode = 1;
   }
+};
+
+interface GenerateOptions {
+  output?: string;
+}
+
+/**
+ * Generate something from a program, and write it to a file, or to standard output
+ * (docs/adr/0057-openapi-documents.md#other-generators). Anything else goes to standard error. If
+ * it can't be generated, say why, write nothing, and exit with 1, or 2 if the program can't be read.
+ */
+const generate = (file: string, { output }: GenerateOptions, from: (program: CompiledProgram) => string): void => {
+  const path = resolve(file);
+  let text: string;
+  try {
+    const loaded = loadProgram(path);
+    if (loaded === undefined) {
+      return;
+    }
+    // Its type says that it is this version's, but it can be from any.
+    const format: unknown = loaded.program.format;
+    if (format !== COMPILED_FORMAT) {
+      throw new Error(`this isn't a compiled program in format ${String(COMPILED_FORMAT)}. Build it again with this version of Cant.`);
+    }
+    text = from(loaded.program);
+  } catch (caught) {
+    console.error(`${shown(path)}: error: ${caught instanceof Error ? caught.message : String(caught)}`);
+    process.exitCode = 1;
+    return;
+  }
+  if (output === undefined) {
+    process.stdout.write(text);
+    return;
+  }
+  const target = resolve(output);
+  mkdirSync(dirname(target), { recursive: true });
+  writeFileSync(target, text);
+  console.error(`Wrote ${shown(target)}.`);
+};
+
+interface OpenApiOptions extends GenerateOptions {
+  title?: string;
+  apiVersion?: string;
+}
+
+/** Generate an OpenAPI document that describes a program's `HttpRequest` triggers (docs/adr/0057-openapi-documents.md). */
+const generateOpenApi = (file: string, options: OpenApiOptions): void => {
+  generate(file, options, (program) => {
+    if (!program.triggers.some(({ source }) => source === 'HttpRequest')) {
+      throw new Error('this program has no HttpRequest triggers, so there is no API to describe.');
+    }
+    return openApi(program, {
+      ...(options.title !== undefined && { title: options.title }),
+      ...(options.apiVersion !== undefined && { version: options.apiVersion }),
+    });
+  });
 };
 
 interface TestCommandOptions extends RunOptions {
@@ -465,6 +532,17 @@ program
   .option('--name <text>', 'run only the test cases whose name contains this')
   .option('--root <directory>', "the program's root, which native modules are loaded from (default: the compiled program's directory)")
   .action(testPrograms);
+
+const generators = program.command('generate').description('Generate a description of a Cant program for other tools');
+
+generators
+  .command('openapi')
+  .description("Describe a program's HTTP API as an OpenAPI 3.1 document, in JSON")
+  .argument('<file>', "the program's entry .cant file, or a compiled program's .json file")
+  .option('-o, --output <file>', 'where to write the document (default: standard output)')
+  .option('--title <text>', "the API's name (default: the entry file's name)")
+  .option('--api-version <version>', "the API's version (default: 0.0.0)")
+  .action(generateOpenApi);
 
 program
   .command('version')

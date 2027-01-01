@@ -571,8 +571,10 @@ class Interpreter {
       case 'set': {
         const elements: unknown[] = [];
         for (const element of value.elements) {
-          // JSON has no empty slots, so one is `null`.
-          elements.push(element === undefined ? null : await this.toJson(element, position, inside));
+          // Empty slots are skipped, as `for` skips them, since JSON has none.
+          if (element !== undefined) {
+            elements.push(await this.toJson(element, position, inside));
+          }
         }
         return elements;
       }

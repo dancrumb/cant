@@ -155,7 +155,7 @@ Values are written as they are read from JSON, with these additions:
 
 - **An entity** is an object with the fields it exposes, by their exposed names, and its `@id`, as a member called `"@id"`. No field can have that name, so the two never clash. Hidden fields are never written, and neither are navigation fields, which could lead to every other entity. An entity inside another value, such as in a model's field, is written in the same way.
 - **A page** is an object with `items`, `total`, `offset` and `size`.
-- **An empty slot** in an array is `null`.
+- **An empty slot** in an array is skipped, as `for` skips it ([ADR 0021](0021-collections.md)), so an array with only empty slots is `[]`.
 - **An empty optional** is left out when it is an object's member, so `dueDate := @result.dueDate` needs no check.
 
 A reply that would hold a `SECRET`, a `FILE`, a stream or the whole of `@subject` is a compile-time error, whether it comes from `body`, from what the action returns, or from the data of an error in `errors`.
