@@ -46,7 +46,7 @@ As of January 2027, the newest version is 3.2.1, and the newest 3.1 is 3.1.2. Th
 
 | Version | For | Against |
 | --- | --- | --- |
-| 3.0 | Read by the most tools | Its schemas aren't standard JSON Schema. They have no `const` and no `null` type, which the replies below need |
+| 3.0 | Read by the most tools | Its schemas aren't standard JSON Schema. They have no `const`, which the replies below need |
 | **3.1** | Uses JSON Schema 2020-12, and is widely read | Some older tools can't read it |
 | 3.2 | The newest | Many tools can't read it yet. What it adds, such as the `QUERY` method and streamed replies, isn't in Cant |
 
@@ -99,10 +99,9 @@ Each `HttpRequest` trigger becomes one operation.
 | `DATE_TIME` | `string`, with `format: date-time`. In a request, it also has a `pattern`, since Cant reads at most three decimal places of a second |
 | `DURATION` | `string`, with a `pattern`. There is no `format: duration`, because it allows weeks, months and years, which Cant doesn't, and doesn't allow fractions of a second or negative durations |
 | An enum | Its value type, with its values in `enum`. Its members' names aren't sent, so they aren't in the document |
-| `[T]` | `array`. In a reply, an item can also be `null` |
-| `SET(T)` | `array` |
+| `[T]`, `SET(T)` | `array` |
 | `{T}` | `object`, with `T` as `additionalProperties` |
-| `PAGE(Todo)` | `object`, with `items`, `total`, `offset` and `size`, all required. No item is `null` |
+| `PAGE(Todo)` | `object`, with `items`, `total`, `offset` and `size`, all required |
 | A model | `object`, with its fields |
 | An entity | `object`, with a required `@id` and its exposed fields, by their exposed names. Hidden fields and navigation fields are left out, as they are from a reply |
 | `UNKNOWN` | `{}`, which allows anything |
@@ -110,14 +109,14 @@ Each `HttpRequest` trigger becomes one operation.
 
 - **Optional fields** aren't in `required`, and never allow `null` in a reply, since the interpreter leaves out a field that is empty.
 - **Fields with defaults** can be left out of a request, but are always in a reply.
-- **Empty slots.** An array's elements can be deleted, which leaves a slot that is sent as `null` ([ADR 0021](0021-collections.md)). Any array that an action returns might have one, so its items allow `null`. It is rare, but a generated client that isn't told would fail on it.
+- **Empty slots.** Deleting an array's element leaves an empty slot ([ADR 0021](0021-collections.md)), which a reply has sent as `null` until now. This record changes that part of [ADR 0053](0053-http-requests.md#the-reply): a reply skips empty slots, as `for` and converting to text do. So `["a", "b", "c"]` without its second element is sent as `["a","c"]`, and an array with only empty slots is sent as `[]`. An item in a reply is then never `null`, and the document doesn't need to allow it.
 
 #### Components
 
 Every named enum, model and entity that an endpoint uses is a schema in `components`, and so is each page and each error in a reply. Everything else, such as an inline enum or a trigger's `body`, is written where it is used.
 
 - **Names** are as declared, such as `Todo`. A page is named after its entity, such as `TodoPage`.
-- **Requests and replies can differ.** A model with a default, or an array, has one schema for requests and another for replies. If an endpoint uses both, and they aren't the same, the one for requests has `Input` added to its name, as in `AddressInput`. This goes for any model that holds such a model too.
+- **Requests and replies can differ.** A model with a default has one schema for requests and another for replies. If an endpoint uses both, and they aren't the same, the one for requests has `Input` added to its name, as in `AddressInput`. This goes for any model that holds such a model too.
 - **Clashes.** If two modules declare the same name, both are written with their modules, as in `billing.Address` and `lib.crm.Address`. A name that clashes with one that Cant gives, such as `TodoPage` or `BadRequest`, is written with its module too.
 
 ### Replies
@@ -287,7 +286,7 @@ This is the document, with only the first operation and some of the components:
 
 ## Deferred
 
-- **Descriptions,** which probably need documentation comments: a kind of comment that is meant to be published.
+- **Descriptions,** which [ADR 0059](0059-construct-metadata.md) is to settle.
 - **More about the API,** such as `servers`, a licence and contact details, and somewhere in the program to keep them.
 - **Authentication,** once a record settles how a request is authenticated.
 - **Tags,** which documentation sites use to group operations.
@@ -301,7 +300,7 @@ This is the document, with only the first operation and some of the components:
 - An API's documentation, clients and mock servers can be generated from the program, with nothing written twice.
 - The document is as private as the API is: it holds only what a client could be sent or asked for. That includes constant defaults, so a program shouldn't keep anything private in one.
 - Renaming an action, a model or an entity changes names in the document, and so in generated clients, even if the requests and replies stay the same.
-- Every array in a reply can hold `null`, so a generated client has to handle that, although it rarely happens.
+- A reply's arrays never hold `null`, so generated clients needn't handle it. The cost is that an element after an empty slot has a lower index in the reply than in the program.
 - Every operation lists a 500 and a 503, which makes the document longer, though each is only a reference.
 - Without descriptions, the document says what an endpoint takes and sends, but not what it is for.
 - Some linters ask for more than OpenAPI requires, such as `servers`, `security` and a summary for each operation. The document doesn't pass those rules.
