@@ -3,6 +3,8 @@ packages:
 allowBuilds:
   '@vscode/vsce-sign': true
   esbuild: true
+  # Its script only prints a warning about version ranges.
+  protobufjs: false
 versioning:
   # Release all the packages together at one shared version.
   fixed:

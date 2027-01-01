@@ -39,12 +39,14 @@ import {
   operandOf,
   Panic,
   UnavailableDefault,
+  UnhandledError,
   type RuntimeValue,
 } from './runtime.ts';
 import { readSecrets } from './secrets.ts';
 import { isShared } from './sharing.ts';
 import { STANDARD_ACTIONS } from './stdlib/index.ts';
 import { testStores } from './testStore.ts';
+import { failureOf, inStartSpan } from './tracing.ts';
 
 export { Panic } from './runtime.ts';
 
@@ -116,7 +118,7 @@ export async function run(program: CompiledProgram, options: RunOptions): Promis
   let exitCode = 0;
   try {
     for (const trigger of triggers.filter(({ source }) => source === 'Start')) {
-      const code = exitCodeOf(await interpreter.trigger(trigger), trigger);
+      const code = await inStartSpan(trigger, async () => exitCodeOf(await interpreter.trigger(trigger), trigger));
       if (exitCode === 0) {
         exitCode = code;
       }
@@ -133,7 +135,7 @@ export async function run(program: CompiledProgram, options: RunOptions): Promis
           }
           // One request that fails doesn't stop the others.
           report(caught instanceof Panic ? caught : new Panic(caught instanceof Error ? caught.message : String(caught), trigger.position));
-          throw new RequestProblem(500, 'InternalError');
+          throw new RequestProblem(500, 'InternalError', undefined, [], failureOf(caught));
         }
       });
     }
@@ -349,7 +351,7 @@ class Interpreter {
     }
     const result = await this.runAction(trigger);
     if (result.kind === 'raised') {
-      throw new Panic(`${nameOf(trigger.action)} gave ${nameOf(result.error)}, which nothing handled.`, trigger.position);
+      throw new UnhandledError(result.error, `${nameOf(trigger.action)} gave ${nameOf(result.error)}, which nothing handled.`, trigger.position);
     }
     return result;
   }
@@ -427,7 +429,7 @@ class Interpreter {
     if (result.kind === 'raised') {
       const status = Object.hasOwn(http.errors, result.error) ? http.errors[result.error] : undefined;
       if (status === undefined) {
-        throw new Panic(`${nameOf(trigger.action)} ended with ${this.text(result, trigger.position)}`, trigger.position);
+        throw new UnhandledError(result.error, `${nameOf(trigger.action)} ended with ${this.text(result, trigger.position)}`, trigger.position);
       }
       const data = result.data === undefined ? undefined : await this.toJson(result.data, trigger.position);
       return { status, headers: [], body: { error: nameOf(result.error), ...(data !== undefined && { data }) } };

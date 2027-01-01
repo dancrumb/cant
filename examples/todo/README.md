@@ -12,7 +12,7 @@ If you're new to Cant, start with [Hello World](../hello-world.md).
 
 ## Running it
 
-You need Node.js 22.13 or later, which comes with SQLite, so there's nothing else to install. In this directory, run:
+You need Node.js 22.15 or later, which comes with SQLite, so there's nothing else to install. In this directory, run:
 
 ```sh
 cant run todo.cant

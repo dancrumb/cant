@@ -148,3 +148,5 @@ trigger CreateTask on HttpRequest
 ```
 
 Any other error, or a panic, is a 500 that says only `InternalError`. The details are printed in your terminal, and the program goes on answering other requests.
+
+To see how long requests take, and which calls to a data store they make, [record traces](/reference/tracing).

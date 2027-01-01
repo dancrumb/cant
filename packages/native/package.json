@@ -16,7 +16,7 @@
     "!dist/**/*.test.*"
   ],
   "engines": {
-    "node": ">=22"
+    "node": ">=22.15"
   },
   "scripts": {
     "build": "tsc",

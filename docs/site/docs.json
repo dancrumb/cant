@@ -59,7 +59,7 @@
       },
       {
         "group": "Reference",
-        "pages": ["reference/cli", "reference/operators", "reference/current-limits"]
+        "pages": ["reference/cli", "reference/tracing", "reference/operators", "reference/current-limits"]
       }
     ]
   },

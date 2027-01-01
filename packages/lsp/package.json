@@ -24,7 +24,7 @@
     "!dist/**/*.test.*"
   ],
   "engines": {
-    "node": ">=22"
+    "node": ">=22.15"
   },
   "dependencies": {
     "@dancrumb/cant-compiler": "workspace:^",

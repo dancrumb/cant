@@ -1,0 +1,63 @@
+---
+title: "Tracing"
+description: "Record what a running program does, and how long it takes, with OpenTelemetry."
+---
+
+`cant run` can record **traces** with [OpenTelemetry](https://opentelemetry.io). A trace shows what one request or `Start` trigger did, and how long each part took:
+
+```text
+PATCH /todos/{id}
+├─ getOne Todo
+└─ update Todo
+```
+
+Your program doesn't need any changes.
+
+## Turn it on
+
+Tracing needs one more package, next to `cant`:
+
+```sh
+npm install -g @opentelemetry/sdk-node
+```
+
+Then say where to send the traces. To try it out, run [Jaeger](https://www.jaegertracing.io), which collects traces and shows them at `http://localhost:16686`:
+
+```sh
+docker run --rm -p 16686:16686 -p 4318:4318 jaegertracing/jaeger
+```
+
+In another terminal, run your program:
+
+```sh
+OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4318 cant run todo.cant
+```
+
+These are [OpenTelemetry's own variables](https://opentelemetry.io/docs/specs/otel/configuration/sdk-environment-variables/), so the others work too:
+
+| Variable | What it does |
+| --- | --- |
+| `OTEL_EXPORTER_OTLP_ENDPOINT` | Turns tracing on, and says where to send traces |
+| `OTEL_TRACES_EXPORTER` | Also turns tracing on. `console` prints traces instead of sending them, and `none` turns tracing off |
+| `OTEL_SERVICE_NAME` | Names your program. The default is its file name, such as `todo` |
+| `OTEL_TRACES_SAMPLER` | Chooses which traces to keep |
+| `OTEL_PROPAGATORS` | `none` ignores the trace that a request says it's part of |
+| `OTEL_SDK_DISABLED` | `true` turns tracing off |
+
+## What's recorded
+
+- Each `Start` trigger, by its action.
+- Each HTTP request, with its method, path and status.
+- Each call to a data store, with the entity's name.
+
+Values are never recorded: not bodies, queries, headers, secrets, what's in an entity, or its `@id`. A path is recorded as your trigger writes it, such as `/todos/{id}`. The message of a panic isn't recorded either, so look for it in your program's own output.
+
+`cant test` never records traces.
+
+## On the internet
+
+A request can say which trace it's part of, in its `traceparent` header. So anyone who can reach your program can make it record their requests, or add to someone else's trace. If that matters, set `OTEL_PROPAGATORS=none`, or remove the header in a proxy.
+
+## If traces can't be sent
+
+Your program carries on. When it ends, it waits up to 5 seconds to send what's left, prints a warning if it can't, and exits with the same code as usual.
