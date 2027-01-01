@@ -78,7 +78,7 @@ const keyOf = (symbol: ModuleSymbol): string => `${symbol.module}::${symbol.name
  *   entity's model fields (docs/adr/0035-entity-relationships.md);
  * - the fields an entity's `expose`, `hide`, `identity` and `membership` lines name, which must
  *   be fields of its model or, for `identity` and `membership`, navigation fields that reach one
- *   entity (docs/adr/0022-entities.md, 0010, 0032);
+ *   entity (docs/adr/0022-entities.md, 0010, 0032), and, for `identity`, must always have a value;
  * - that subject entities have an `identity`, whose fields claims can carry
  *   (docs/adr/0010-security.md, 0032), and that roles are only declared beside a `group` line;
  * - the group kinds and roles that `permissions` declarations and role predicates name, and the
@@ -345,6 +345,17 @@ return 'model';
   const identity = declaration.lines.find((line) => line.type === 'identityLine');
   for (const name of identity?.fields ?? []) {
     const field = single(name, 'its `identity` line');
+    const modelField = field === 'model' ? fields.get(name.value) : undefined;
+    if (modelField?.optional === true && modelField.defaultValue === undefined) {
+      report(
+        error(
+          'optional-identity',
+          `${name.value} can be empty, so ${declaration.name.value}'s \`identity\` line can't name it: each of its fields must always have a value. Remove the \`?\` from ${name.value} in ${model.name.value}, or give it a default.`,
+          name.position,
+        ),
+      );
+      continue;
+    }
     if (!isSubject || field === undefined) {
 continue;
 }

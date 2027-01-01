@@ -101,6 +101,26 @@ test('reports navigation fields that clash, and identities that reach several en
   );
 });
 
+test('reports an identity field that can be empty, but not one with a default', () => {
+  assert.deepEqual(
+    problems(
+      'model PlaceRecord',
+      '    city: TEXT',
+      '    country?: TEXT := "US"',
+      '    district?: TEXT',
+      'entity Place',
+      '    identity city, country',
+      '    models',
+      '        PlaceRecord',
+      'entity District',
+      '    identity city, district',
+      '    models',
+      '        PlaceRecord',
+    ),
+    ['optional-identity 10:20'],
+  );
+});
+
 test('checks subjects, groups, roles and memberships', () => {
   assert.deepEqual(
     problems(

@@ -45,7 +45,7 @@ To do: Write docs
 
 - `dataStore` names a place that entities are kept. Cant doesn't come with one yet, so you [write your own](#write-a-data-store).
 - `affinity` says which store holds the entity.
-- `identity` lists the fields that no two entities can share. You can leave it out.
+- `identity` lists the fields that no two entities can share. Each must always have a value, so an optional field needs a default. You can leave `identity` out.
 - `models` names the model that gives the entity its fields, and `expose` lists the ones your program can read. `@all` is every field.
 
 The store also gives every entity an identifier of its own, which you can read as `task.@id`. It's a `TEXT`, and you can't change it.
