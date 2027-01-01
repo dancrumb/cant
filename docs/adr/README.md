@@ -66,4 +66,5 @@ Once the major version is released, records are immutable. If a decision changes
 | [0054](0054-read-only-values.md) | Read-only values and constant collections | Accepted |
 | [0055](0055-collections-of-wider-types.md) | Using collections as wider types | Accepted |
 | [0057](0057-openapi-documents.md) | OpenAPI documents | Accepted |
+| [0058](0058-sql-schemas.md) | Generating SQL schemas | Proposed |
 | [0059](0059-construct-metadata.md) | Construct metadata | Proposed |
