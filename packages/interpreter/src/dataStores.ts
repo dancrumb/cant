@@ -3,6 +3,7 @@ import { pathToFileURL } from 'node:url';
 import type { Changes, Contents, DataStore, DataStoreImplementation, EntityShape, FieldType, FoundEntity, NativeContext, Query, StoredEntity } from '@dancrumb/cant-native';
 import type { CompiledDataStore, CompiledEntity, CompiledModel, CompiledProgram, CompiledTypeRef, SourcePosition, SymbolId } from '@dancrumb/cant-shared';
 import { baseOf, EntityValue, nameOf, Panic, type RuntimeValue } from './runtime.ts';
+import { inStoreSpan } from './tracing.ts';
 
 /**
  * A program's data stores (docs/adr/0050-data-stores.md): initializing them when the program
@@ -69,7 +70,7 @@ async function openDataStore(program: CompiledProgram, symbol: SymbolId, store: 
   if (missing.length > 0) {
     return `what ${store.export} gave has no ${missing.map((method) => `\`${method}\``).join(', ')} method.`;
   }
-  return new OpenStore(store.name, opened as DataStore, options.context);
+  return new OpenStore(store.name, opened as DataStore, options.context, { traced: true });
 }
 
 /** Close every store, and wait for them. Every one is closed, even if another fails, and then the first failure panics. */
@@ -86,63 +87,76 @@ export class OpenStore {
   readonly name: string;
   private readonly store: DataStore;
   private readonly context: NativeContext;
+  private readonly traced: boolean;
 
-  constructor(name: string, store: DataStore, context: NativeContext) {
+  /** With `traced`, each call has a span (docs/adr/0056-opentelemetry-traces.md). A test case's never do. */
+  constructor(name: string, store: DataStore, context: NativeContext, { traced = false }: { traced?: boolean } = {}) {
     this.name = name;
     this.store = store;
     this.context = context;
+    this.traced = traced;
   }
 
-  async getOne(entity: string, id: string, position: SourcePosition): Promise<StoredEntity | undefined> {
-    const found: unknown = await this.ask(`load a ${entity}`, position, () => this.store.getOne({ entity, id }, this.context));
-    if (found === undefined) {
-      return undefined;
-    }
-    const { id: given, contents } = this.found(found, entity, position);
-    if (given !== id || contents === undefined) {
-      throw this.wrong(given === id ? `a ${entity} without its contents` : `a different ${entity} from the one it was asked for`, position);
-    }
-    return { id, contents };
+  getOne(entity: string, id: string, position: SourcePosition): Promise<StoredEntity | undefined> {
+    return this.span('getOne', entity, async () => {
+      const found: unknown = await this.ask(`load a ${entity}`, position, () => this.store.getOne({ entity, id }, this.context));
+      if (found === undefined) {
+        return undefined;
+      }
+      const { id: given, contents } = this.found(found, entity, position);
+      if (given !== id || contents === undefined) {
+        throw this.wrong(given === id ? `a ${entity} without its contents` : `a different ${entity} from the one it was asked for`, position);
+      }
+      return { id, contents };
+    });
   }
 
-  async find(query: Query, position: SourcePosition): Promise<{ entities: FoundEntity[]; total: number }> {
-    const { entity } = query;
-    const result: unknown = await this.ask(`find ${entity} entities`, position, () => this.store.find(query, this.context));
-    const { entities, total } = (typeof result === 'object' && result !== null ? result : {}) as { entities?: unknown; total?: unknown };
-    if (!Array.isArray(entities)) {
-      throw this.wrong('a result with no array of `entities`', position);
-    }
-    if (query.size !== undefined && entities.length > query.size) {
-      throw this.wrong(`more ${entity} entities than it was asked for`, position);
-    }
-    if (query.total === true && (typeof total !== 'number' || !Number.isInteger(total) || total < entities.length)) {
-      throw this.wrong("a `total` that isn't how many entities match", position);
-    }
-    return { entities: entities.map((found: unknown) => this.found(found, entity, position)), total: typeof total === 'number' ? total : entities.length };
+  find(query: Query, position: SourcePosition): Promise<{ entities: FoundEntity[]; total: number }> {
+    return this.span('find', query.entity, async () => {
+      const { entity } = query;
+      const result: unknown = await this.ask(`find ${entity} entities`, position, () => this.store.find(query, this.context));
+      const { entities, total } = (typeof result === 'object' && result !== null ? result : {}) as { entities?: unknown; total?: unknown };
+      if (!Array.isArray(entities)) {
+        throw this.wrong('a result with no array of `entities`', position);
+      }
+      if (query.size !== undefined && entities.length > query.size) {
+        throw this.wrong(`more ${entity} entities than it was asked for`, position);
+      }
+      if (query.total === true && (typeof total !== 'number' || !Number.isInteger(total) || total < entities.length)) {
+        throw this.wrong("a `total` that isn't how many entities match", position);
+      }
+      return { entities: entities.map((found: unknown) => this.found(found, entity, position)), total: typeof total === 'number' ? total : entities.length };
+    });
   }
 
   /** Store a new entity, and give its `id`, or `undefined` if another has the same identity. */
-  async create(entity: string, contents: Contents, position: SourcePosition): Promise<string | undefined> {
-    const result: unknown = await this.ask(`create a ${entity}`, position, () => this.store.create(entity, contents, this.context));
-    if (result === 'duplicate') {
-      return undefined;
-    }
-    return this.found(result, entity, position).id;
+  create(entity: string, contents: Contents, position: SourcePosition): Promise<string | undefined> {
+    return this.span('create', entity, async () => {
+      const result: unknown = await this.ask(`create a ${entity}`, position, () => this.store.create(entity, contents, this.context));
+      if (result === 'duplicate') {
+        return undefined;
+      }
+      return this.found(result, entity, position).id;
+    });
   }
 
-  async update(entity: string, id: string, changes: Changes, position: SourcePosition): Promise<'updated' | 'missing' | 'duplicate'> {
-    const result: unknown = await this.ask(`update a ${entity}`, position, () => this.store.update({ entity, id }, changes, this.context));
-    if (result !== 'updated' && result !== 'missing' && result !== 'duplicate') {
-      throw this.wrong('something other than "updated", "missing" or "duplicate"', position);
-    }
-    return result;
+  update(entity: string, id: string, changes: Changes, position: SourcePosition): Promise<'updated' | 'missing' | 'duplicate'> {
+    return this.span('update', entity, async () => {
+      const result: unknown = await this.ask(`update a ${entity}`, position, () => this.store.update({ entity, id }, changes, this.context));
+      if (result !== 'updated' && result !== 'missing' && result !== 'duplicate') {
+        throw this.wrong('something other than "updated", "missing" or "duplicate"', position);
+      }
+      return result;
+    });
   }
 
-  async delete(entity: string, id: string, position: SourcePosition): Promise<void> {
-    const result: unknown = await this.ask(`delete a ${entity}`, position, () => this.store.delete({ entity, id }, this.context));
-    if (result !== 'deleted' && result !== 'missing') {
-      throw this.wrong('something other than "deleted" or "missing"', position);
-    }
+  delete(entity: string, id: string, position: SourcePosition): Promise<void> {
+    return this.span('delete', entity, async () => {
+      const result: unknown = await this.ask(`delete a ${entity}`, position, () => this.store.delete({ entity, id }, this.context));
+      if (result !== 'deleted' && result !== 'missing') {
+        throw this.wrong('something other than "deleted" or "missing"', position);
+      }
+    });
   }
 
   async close(): Promise<void> {
@@ -158,11 +172,16 @@ export class OpenStore {
     return new Panic(`The data store ${this.name} gave ${what}.`, position);
   }
 
+  /** Make a call, and check what it gives, in a span if the store is traced. */
+  private span<T>(operation: string, entity: string, call: () => Promise<T>): Promise<T> {
+    return this.traced ? inStoreSpan({ store: this.name, operation, entity }, call) : call();
+  }
+
   private async ask(task: string, position: SourcePosition, call: () => unknown): Promise<unknown> {
     try {
       return await call();
     } catch (caught) {
-      throw new Panic(`The data store ${this.name} couldn't ${task}: ${messageOf(caught)}`, position);
+      throw new Panic(`The data store ${this.name} couldn't ${task}: ${messageOf(caught)}`, position, { cause: caught });
     }
   }
 

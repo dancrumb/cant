@@ -21,18 +21,19 @@
     "!dist/**/*.test.*"
   ],
   "engines": {
-    "node": ">=22"
+    "node": ">=22.15"
   },
   "dependencies": {
     "@dancrumb/cant-shared": "workspace:^",
     "@date-fns/tz": "^1.5.0",
+    "@opentelemetry/api": "~1.10.0",
     "date-fns": "^4.4.0"
   },
   "publishConfig": {
     "access": "public"
   },
   "scripts": {
-    "build": "tsc && esbuild src/index.ts --bundle --platform=node --format=esm --outfile=dist/index.js --external:@dancrumb/cant-shared --external:date-fns --external:@date-fns/tz --log-level=warning",
+    "build": "tsc && esbuild src/index.ts --bundle --platform=node --format=esm --outfile=dist/index.js --external:@dancrumb/cant-shared --external:date-fns --external:@date-fns/tz --external:@opentelemetry/api --log-level=warning",
     "typecheck": "tsc --noEmit",
     "clean": "rm -rf dist",
     "lint": "eslint .",

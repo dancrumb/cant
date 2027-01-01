@@ -127,10 +127,11 @@ A span that failed has the status `Error` and an `error.type`. Any other has no 
 | The client went away before the reply was sent | `disconnected` |
 | A `Start` trigger returned an exit code other than 0 | The code, such as `3` |
 | A store threw | The name of what it threw, such as `TypeError` |
-| A store gave something it shouldn't | `InvalidResult` |
+| A store gave a result of the wrong form | `InvalidResult` |
 
 - **A 4xx reply isn't a failure** of the server, as the conventions say, so it has no status.
 - **`"duplicate"` and `"missing"`** aren't failures of a store, since they are results that it is meant to give.
+- **Contents that don't fit an entity's model** are only found once the call is over, so they fail the trigger or request, not the store's span.
 - **Messages are never recorded,** although the conventions suggest it. A panic's message can hold anything, such as the value in a failed `assert`, or the text of a database's error. It still goes to standard error, as now.
 
 ### What is never recorded

@@ -20,7 +20,7 @@
     "!dist/**/*.test.*"
   ],
   "engines": {
-    "node": ">=22"
+    "node": ">=22.15"
   },
   "publishConfig": {
     "access": "public"

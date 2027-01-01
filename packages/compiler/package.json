@@ -24,7 +24,7 @@
     "stdlib"
   ],
   "engines": {
-    "node": ">=22"
+    "node": ">=22.15"
   },
   "dependencies": {
     "@dancrumb/cant-shared": "workspace:^",

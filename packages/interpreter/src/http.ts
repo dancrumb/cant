@@ -1,6 +1,7 @@
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import type { CompiledHttp, CompiledTrigger } from '@dancrumb/cant-shared';
+import { failureOf, requestSpans } from './tracing.ts';
 
 /**
  * The server for a program's `HttpRequest` triggers (docs/adr/0053-http-requests.md): it listens,
@@ -48,12 +49,15 @@ export class RequestProblem extends Error {
   /** Everything wrong with the request, if the client can put it right. It never quotes a value. */
   readonly problems: string[] | undefined;
   readonly headers: [string, string][];
+  /** What went wrong in the program, as a span's `error.type`, which the client isn't told. */
+  readonly failure: string | undefined;
 
-  constructor(status: number, name: string, problems?: string[], headers: [string, string][] = []) {
+  constructor(status: number, name: string, problems?: string[], headers: [string, string][] = [], failure?: string) {
     super(name);
     this.status = status;
     this.problems = problems;
     this.headers = headers;
+    this.failure = failure;
   }
 
   get reply(): Reply {
@@ -186,8 +190,26 @@ async function readBody(request: IncomingMessage): Promise<string> {
   }
 }
 
-/** Choose a request's trigger, and read what it needs. */
-async function receive(endpoints: readonly Endpoint[], request: IncomingMessage): Promise<{ endpoint: Endpoint; received: Received }> {
+/** A request's trigger, and what its path and query give it. */
+interface Located {
+  endpoint: Endpoint;
+  path: ReadonlyMap<string, string>;
+  query: ReadonlyMap<string, string>;
+}
+
+/** Choose a request's trigger, or give why none can answer it. */
+function locate(endpoints: readonly Endpoint[], request: IncomingMessage): Located | RequestProblem {
+  try {
+    return find(endpoints, request);
+  } catch (caught) {
+    if (caught instanceof RequestProblem) {
+      return caught;
+    }
+    throw caught;
+  }
+}
+
+function find(endpoints: readonly Endpoint[], request: IncomingMessage): Located {
   let target = request.url ?? '';
   // A request through a proxy can give a whole URL.
   if (/^https?:\/\//i.test(target)) {
@@ -206,7 +228,7 @@ async function receive(endpoints: readonly Endpoint[], request: IncomingMessage)
       query.set(name, value);
     }
   }
-  return { endpoint, received: { path: parameters, query, ...(endpoint.http.request !== undefined && { body: await readBody(request) }) } };
+  return { endpoint, path: parameters, query };
 }
 
 // ----- Serving -----
@@ -238,18 +260,25 @@ export async function serve(
   respond: (endpoint: Endpoint, received: Received) => Promise<Reply>,
 ): Promise<void> {
   const active = new Set<Promise<unknown>>();
+  const inSpan = requestSpans();
   let stopping = false;
 
-  const answer = async (request: IncomingMessage, response: ServerResponse): Promise<void> => {
+  /** Answer a request, and give what went wrong in the program, if anything did. */
+  const answer = async (located: Located | RequestProblem, request: IncomingMessage, response: ServerResponse): Promise<string | undefined> => {
     let reply: Reply;
+    let failure: string | undefined;
     try {
       if (stopping) {
         throw new RequestProblem(503, 'ServiceUnavailable');
       }
-      const { endpoint, received } = await receive(endpoints, request);
-      reply = await respond(endpoint, received);
+      if (located instanceof RequestProblem) {
+        throw located;
+      }
+      const { endpoint, path, query } = located;
+      reply = await respond(endpoint, { path, query, ...(endpoint.http.request !== undefined && { body: await readBody(request) }) });
     } catch (caught) {
-      reply = (caught instanceof RequestProblem ? caught : new RequestProblem(500, 'InternalError')).reply;
+      const problem = caught instanceof RequestProblem ? caught : new RequestProblem(500, 'InternalError');
+      ({ reply, failure } = problem);
     }
     if (stopping) {
       response.setHeader('Connection', 'close');
@@ -257,6 +286,7 @@ export async function serve(
     if (!response.destroyed) {
       send(response, reply);
     }
+    return failure;
   };
 
   const server = createServer((request, response) => {
@@ -264,7 +294,11 @@ export async function serve(
       response.on('close', resolve);
     });
     // The action can still be running when a client goes away, so wait for both.
-    const work = Promise.allSettled([answer(request, response), closed]);
+    const located = locate(endpoints, request);
+    const work = inSpan(request, response, located instanceof RequestProblem ? undefined : located.endpoint, async () => {
+      const [answered] = await Promise.allSettled([answer(located, request, response), closed]);
+      return answered.status === 'fulfilled' ? answered.value : failureOf(answered.reason);
+    });
     active.add(work);
     void work.then(() => active.delete(work));
   });

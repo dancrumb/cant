@@ -5,6 +5,7 @@ import { checkProgram, compile, fileSystemHost, findManifest, formatDiagnostic, 
 import { Panic, run, runTests, type ServeOptions, type TestResult } from '@dancrumb/cant-interpreter';
 import { format, ParseError, type CompiledProgram, type SourceMap } from '@dancrumb/cant-shared';
 import { Command, InvalidArgumentError, Option } from 'commander';
+import { startTracing } from './tracing.ts';
 
 /**
  * The `cant` command. It checks, builds and formats programs with the compiler, and runs them
@@ -262,6 +263,7 @@ const runProgram = async (file: string, options: RunCommandOptions): Promise<voi
       return;
     }
   }
+  const tracing = startTracing(path, root);
   const stopping = new AbortController();
   const serve: ServeOptions = {
     ...(port !== undefined && { port }),
@@ -289,6 +291,11 @@ const runProgram = async (file: string, options: RunCommandOptions): Promise<voi
       console.error(`error: ${caught instanceof Error ? caught.message : String(caught)}`);
     }
     process.exitCode = 1;
+  }
+  if ((await tracing?.stop()) === false) {
+    // The SDK would keep the process alive while it tries again. What the program wrote has to be out first.
+    await Promise.all([process.stdout, process.stderr].map((stream) => new Promise((resolve) => stream.write('', resolve))));
+    process.exit();
   }
 };
 

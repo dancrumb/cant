@@ -11,10 +11,21 @@ import { origins, sameShared } from './sharing.ts';
 export class Panic extends Error {
   readonly position: SourcePosition | undefined;
 
-  constructor(message: string, position?: SourcePosition) {
-    super(message);
+  constructor(message: string, position?: SourcePosition, options?: ErrorOptions) {
+    super(message, options);
     this.name = 'Panic';
     this.position = position;
+  }
+}
+
+/** An error that an action gave its trigger, and that nothing handled (docs/adr/0025-trigger-sources.md#errors-that-reach-a-trigger). */
+export class UnhandledError extends Panic {
+  /** The error's symbol ID. */
+  readonly error: string;
+
+  constructor(error: string, message: string, position: SourcePosition) {
+    super(message, position);
+    this.error = error;
   }
 }
 
