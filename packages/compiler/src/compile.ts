@@ -616,7 +616,10 @@ parameters[parameter.name.value] = value;
         [...(shape?.entities ?? [])].map(([name, { entity, parameter }]) => [name, { entity: this.symbolId(entity.symbol), parameter }]),
       ),
       statusCode: trigger.statusCode === undefined ? (sendsNothing ? 204 : 200) : status(trigger.statusCode),
-      ...(trigger.body !== undefined && { body: this.expression(trigger.body, frame) }),
+      ...(trigger.body !== undefined && {
+        body: this.expression(trigger.body, frame),
+        bodyType: this.fromType(this.checked.types.types.get(trigger.body) ?? { kind: 'unknown' }),
+      }),
       // As in a template, each value is converted to text.
       headers: (trigger.responseHeaders?.items ?? []).map((item) => [
         itemName(item) ?? '',

@@ -11,6 +11,7 @@ description: "Check, run, test, format and build programs."
 | `cant check <files...>` | Reports every problem, without running anything |
 | `cant fmt <files...>` | Formats files |
 | `cant build <file>` | Compiles a program to a file you can run later |
+| `cant generate openapi <file>` | Describes a program's HTTP API for other tools |
 | `cant version` | Prints the version |
 
 Add `--help` to any command to see its options.
@@ -81,3 +82,22 @@ Writes the compiled program, and a source map next to it so that messages can po
 | `--no-source-map` | Leaves out the source map |
 
 Build and run with the same version of Cant.
+
+## cant generate openapi
+
+```sh
+cant generate openapi todo.cant                    # prints the document
+cant generate openapi todo.cant -o openapi.json    # writes it to a file
+```
+
+Writes an OpenAPI 3.1 document, in JSON, that describes the program's [HTTP endpoints](/language/http). It takes the file that has your triggers, or a compiled program from `cant build`. It doesn't run the program.
+
+| Option | What it does |
+| --- | --- |
+| `--output <file>`, `-o` | Chooses a file to write the document to, instead of printing it |
+| `--title <text>` | Sets the API's name. The default is the file's name, such as `todo`. |
+| `--api-version <version>` | Sets the API's version. The default is `0.0.0`. |
+
+The document holds names from your program, such as those of actions, models and entities, so renaming one changes the clients made from it. It doesn't include your comments.
+
+It exits with 1 if the program doesn't compile or has no HTTP endpoints, and with 2 if the file can't be read.

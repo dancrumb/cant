@@ -113,6 +113,7 @@ Without any other settings, the reply is what the action returns, with status 20
 - An entity is sent with its `"@id"` and the fields it exposes. Fields that lead to other entities are left out.
 - An action that returns `VOID` gives a 204, with no body.
 - An optional value that's `NOTHING` gives a 404.
+- An array is sent without its [empty slots](/language/collections), so later elements move up.
 
 To send something else, add any of these:
 
@@ -148,3 +149,13 @@ trigger CreateTask on HttpRequest
 ```
 
 Any other error, or a panic, is a 500 that says only `InternalError`. The details are printed in your terminal, and the program goes on answering other requests.
+
+## Describe your API to other tools
+
+Documentation sites, client generators and mock servers can read an [OpenAPI](https://www.openapis.org) document. Cant writes one from your triggers:
+
+```sh
+cant generate openapi todo.cant -o openapi.json --title "To-do API" --api-version 1.0.0
+```
+
+It lists each endpoint, what it takes, and every reply it can send, including the ones that Cant sends for you, such as a 400. See [`cant generate openapi`](/reference/cli#cant-generate-openapi).

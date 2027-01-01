@@ -59,6 +59,14 @@ trigger UpdateTodo on HttpRequest
 
 `UpdateTodo` takes a `Todo`, but the path only has its identifier. Cant finds the todo before the action runs, and replies with 404 if there isn't one. It checks the body too, so a `status` other than `open` or `done` is a 400, without any code for it here.
 
+## Describing it
+
+```sh
+cant generate openapi todo.cant -o openapi.json
+```
+
+This writes an [OpenAPI](https://www.openapis.org) document, which other tools can turn into documentation or a client.
+
 ## Testing it
 
 ```sh

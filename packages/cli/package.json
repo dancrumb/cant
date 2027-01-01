@@ -37,6 +37,8 @@
     "lint:fix": "eslint . --fix"
   },
   "devDependencies": {
-    "@dancrumb/cant-native": "workspace:^"
+    "@dancrumb/cant-native": "workspace:^",
+    "ajv": "^8.21.0",
+    "ajv-formats": "^3.0.1"
   }
 }
