@@ -132,7 +132,7 @@ The context's `entities` describes each entity that has an affinity with the sto
 ```ts
 interface EntityShape {
   name: string;
-  /** The fields that identify an entity, if it has any. */
+  /** The fields that identify an entity, if it has any. None of them is optional. */
   identity: string[];
   fields: { name: string; optional: boolean; type: FieldType }[];
 }

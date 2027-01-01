@@ -87,6 +87,25 @@ relation User[memberships] 1 --- 0..* Membership[user]
 
 `organization` and `user` are navigation fields, which the two relations add to `Membership` ([ADR 0035](0035-entity-relationships.md)). Each reaches exactly one entity, so an identity can name it. The `membership` line makes each `Membership` make its user a member of its organization ([ADR 0032](0032-authentication.md)).
 
+Every field of an identity must always have a value, so that two entities can always be compared by it. Naming a field that can be empty is a compile-time error: an optional field with no default, or a navigation field whose far end isn't `1` ([ADR 0035](0035-entity-relationships.md#identity)). An optional field with a default can be named, since it always has a value ([ADR 0014](0014-optionals.md)):
+
+```cant
+model PlaceRecord
+    city: TEXT
+    country?: TEXT := "US"
+    district?: TEXT
+
+entity Place
+    identity city, country      // valid: country always has a value
+    models
+        PlaceRecord
+
+entity District
+    identity city, district     // compile-time error: district can be empty
+    models
+        PlaceRecord
+```
+
 For a subject entity, the identity is what an authenticated request is matched against to find the subject, so every subject entity must have an `identity`.
 
 #### `group`

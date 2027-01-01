@@ -14,6 +14,7 @@ Earlier ADRs constrain the design:
 - A store is native code, and decides its own layout ([ADR 0050](0050-data-stores.md)). The compiler doesn't know which database it uses, or whether it uses one at all.
 - All that a store is told about an entity is its `EntityShape`: its name, its `identity`, and each field's name, type and whether it is optional. The shape doesn't say which entity a reference is to, which values an enum has, or what is inside a structure.
 - Queries must give the same answer from every store. `TEXT` is compared exactly and ordered by UTF-16 code unit, and an enum is ordered by its values ([ADR 0050](0050-data-stores.md#finding-entities)).
+- Every field of an `identity` always has a value ([ADR 0010](0010-security.md#identity)).
 - A store gives each entity its `@id`, a `TEXT` that is never used again ([ADR 0050](0050-data-stores.md#identifiers)).
 - A reference can be to an entity in another store ([ADR 0050](0050-data-stores.md#relations)).
 
@@ -31,7 +32,7 @@ cant generate sql main.cant --dialect postgres -o schema.sql     # writes it to 
 cant generate sql main.cant --dialect sqlite --store Cache       # for one of several stores
 ```
 
-> **To align with ADR 0057.** OpenAPI generation is being designed at the same time, and is expected to be merged first. The name `generate sql`, `-o`, and the rules for input, output and exit codes should be whatever it settles on. Only `--dialect` and `--store` are particular to SQL.
+> **To align with ADR 0057.** The draft of ADR 0057, on OpenAPI documents, makes `cant generate` a group with a subcommand for each generator, which share rules for their input, output, `-o` and exit codes. This record follows that draft, and should be checked against it again once it is accepted. Only `--dialect` and `--store` are particular to SQL.
 
 - **Input.** An entry module or a compiled program, as for `cant run` ([ADR 0039](0039-compiled-programs.md#on-the-command-line)). A compiled program already holds everything the schema needs, so its format doesn't change. Nothing is run: no store is initialized, no secret is read and no database is reached.
 - **Output.** Standard output, or the file that `-o` names. The same program always gives the same text, with no date, version or path in it, so the file can be committed, and a build can compare it with a new one.
@@ -52,7 +53,7 @@ Entities in other stores are left out, and so are entities without an affinity.
 
 `--dialect` is `sqlite` or `postgres`, and is required. The compiler can't work it out, since a store's implementation is opaque, and a guess would often produce SQL that runs but is wrong.
 
-These two come first because they cover the two common cases, an embedded database and a server, and because both can follow Cant's rules. The oldest versions supported are SQLite 3.37, for `STRICT` tables, and PostgreSQL 15, for `NULLS NOT DISTINCT`. Node.js 22 comes with a later SQLite than that.
+These two come first because they cover the two common cases, an embedded database and a server, and because both can follow Cant's rules. SQLite has to be 3.37 or later, for `STRICT` tables, and Node.js 22 comes with a later one than that. Nothing in the schema needs a recent PostgreSQL.
 
 ### An example
 
@@ -112,7 +113,7 @@ CREATE TABLE "Task" (
   "owner" bigint NOT NULL
 );
 
-CREATE UNIQUE INDEX "User.@identity" ON "User" ("email") NULLS NOT DISTINCT;
+CREATE UNIQUE INDEX "User.@identity" ON "User" ("email");
 CREATE INDEX "Task.owner" ON "Task" ("owner");
 
 ALTER TABLE "Task" ADD CONSTRAINT "Task.owner" FOREIGN KEY ("owner") REFERENCES "User" ("@id");
@@ -210,11 +211,7 @@ An existing database with other keys, such as UUIDs, doesn't need a generated sc
 
 **`identity`** becomes a unique index over its fields, in the order they are listed, which also makes finding an entity by its `identity` fast.
 
-An `identity` can name an optional field. Two entities that both have no value for it, and are the same otherwise, have the same `identity`, as they do in a test run. SQL's rule is the opposite: each `NULL` is different. So PostgreSQL's index is `NULLS NOT DISTINCT`. SQLite has no such option, so there an optional field is indexed as two expressions that are never `NULL`:
-
-```sql
-CREATE UNIQUE INDEX "Place.@identity" ON "Place" ("city", ("district" IS NULL), ifnull("district", ''));
-```
+None of its columns can be `NULL`, since a field that can be empty can't be part of an `identity`. So an ordinary unique index is enough in both dialects, and SQL's rule that each `NULL` is different never matters.
 
 PostgreSQL can't index a value of more than about 2,700 bytes, once compressed, so storing an entity with a longer `identity` fails.
 
@@ -273,7 +270,7 @@ A project that commits the schema can check that it is up to date by generating 
 cant generate sql main.cant --dialect postgres | diff schema.sql -
 ```
 
-When this is implemented, the to-do example's store changes to follow the layout: it reads references as strings, tells its constraints apart, and treats two missing `identity` values as equal, which it doesn't do today. It can still create its own tables, so that the example runs without a deployment step.
+When this is implemented, the to-do example's store changes to follow the layout: it reads references as strings, and tells its constraints apart. It can still create its own tables, so that the example runs without a deployment step.
 
 ### Where the code goes
 
@@ -290,7 +287,7 @@ The generator is a function from a compiled program, a store and a dialect to te
 ## Consequences
 
 - A program's tables can be created from its entities, reviewed and committed, and its store doesn't need permission to create them.
-- The rules that are easy to get wrong, such as the order of text and how missing `identity` values compare, are settled in one place, for anyone who writes an SQL store.
+- The rules that are easy to get wrong, such as the order of text and how each type is held, are settled in one place, for anyone who writes an SQL store.
 - Names are the same in the program and the database. The cost is that they have to be quoted in SQL written by hand, as in `SELECT "title" FROM "Task"`, and that they look unusual beside tables in `snake_case`.
 - Renaming an entity or a field changes the schema, and without migrations, the database has to be changed by hand.
 - Nothing proves that a store follows the layout. If one doesn't, the program finds out when it starts, if the store checks its tables, or otherwise when it uses them.
