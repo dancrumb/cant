@@ -1,6 +1,6 @@
 # 0056. OpenTelemetry traces
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2027-01-01
 
 ## Context
@@ -105,7 +105,7 @@ Names come from OpenTelemetry's semantic conventions for [HTTP](https://opentele
 | Requests | `http.request.method`, or `_OTHER` if it isn't a standard one | `PATCH` |
 | | `http.route` | `/todos/{id}` |
 | | `url.scheme` | `http` |
-| | `url.path`, without the values in it | `/todos/REDACTED` |
+| | `url.path`, as the trigger's path, not the one that was sent | `/todos/{id}` |
 | | `http.response.status_code`, if a reply was sent | `200` |
 | Store calls | `db.system.name` | `cant.data_store` |
 | | `db.operation.name` | `update` |
@@ -141,7 +141,7 @@ No value that a client sends, a store holds or a program works out is recorded. 
 - entities' contents and their `@id`s, and `@subject`;
 - the bodies of requests and replies, and all headers, both ways;
 - queries: `url.query` is left out, even though the conventions ask for it;
-- the values in a path, which `url.path` replaces with `REDACTED`. If a request matches no trigger, nothing says which parts are values, so `url.path` is left out;
+- the values in a path: `url.path` is the trigger's path, the same as `http.route`. If a request matches no trigger, nothing says which parts are values, so `url.path` is left out;
 - the conditions of a `find`, including the values in them;
 - clients' addresses and user agents;
 - the messages of errors and panics;
